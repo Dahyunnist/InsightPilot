@@ -7,7 +7,10 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from insightpilot.planner import QueryPlan
 from insightpilot.query_engine import PostgresQueryEngine, SQLiteQueryEngine

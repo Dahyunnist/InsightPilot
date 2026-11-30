@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import tempfile
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -13,6 +15,15 @@ from scripts.verify_ip1_sqlite_postgres_parity import (
 
 
 class IP1SqlitePostgresParityTests(unittest.TestCase):
+    def test_verifier_imports_project_from_an_external_working_directory(self):
+        root = Path(__file__).resolve().parents[1]
+        script = root / "scripts/verify_ip1_sqlite_postgres_parity.py"
+        with tempfile.TemporaryDirectory(prefix="ip1-parity-cwd-") as temp_dir:
+            result = subprocess.run([sys.executable, str(script)], cwd=temp_dir,
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertNotIn("ModuleNotFoundError", result.stderr)
+
     def test_small_synthetic_metric_query_runs_on_sqlite(self):
         with tempfile.TemporaryDirectory(prefix="ip1-parity-") as temp_dir:
             database = Path(temp_dir) / "tenant-a.sqlite"
