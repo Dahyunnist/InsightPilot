@@ -149,6 +149,19 @@ class IP3ReliabilityMatrixTests(unittest.TestCase):
         summary = ASSEMBLER.build_summary(http, postgres_report(), restart_report(), cleanup_report())
         self.assertEqual(summary["status"], "failed")
 
+    def test_cancel_request_202_is_not_accepted_as_terminal_cancellation(self):
+        http = http_report()
+        cancellation = http["cancellation"]
+        cancellation.update({
+            "cancel_status": 202,
+            "final_http_status": 202,
+            "final_status": "cancellation_requested",
+            "persisted_status": "running",
+            "cancel_requested": True,
+        })
+        self.assertFalse(matrix_passes(
+            http["idempotency"], http["cases"], cancellation))
+
     def test_http_matrix_rejects_503_and_missing_run_ids(self):
         report = http_report()
         self.assertTrue(matrix_passes(report["idempotency"], report["cases"], report["cancellation"]))

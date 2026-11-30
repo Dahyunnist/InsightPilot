@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -24,8 +25,13 @@ IMAGE = "insightpilot-api-probe:latest"
 
 
 def compose(*args: str, check: bool = True, timeout: int = 60) -> subprocess.CompletedProcess:
+    command = ["docker", "compose"]
+    empty_env_file = os.environ.get("IP3_COMPOSE_EMPTY_ENV_FILE")
+    if empty_env_file:
+        command.extend(["--env-file", empty_env_file])
+    command.extend(["--project-name", PROJECT, "-f", str(COMPOSE), *args])
     result = subprocess.run(
-        ["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE), *args],
+        command,
         cwd=ROOT, text=True, capture_output=True, timeout=timeout,
     )
     if check and result.returncode:

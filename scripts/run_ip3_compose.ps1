@@ -5,8 +5,11 @@ $ErrorActionPreference = 'Stop'
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ComposeProject = 'insightpilot-ip3-compose'
 $ComposeFile = Join-Path $ProjectRoot 'docker-compose.ip3.yml'
+$Image = 'insightpilot-api-probe:latest'
 $Python = if ($env:IP3_PYTHON) { $env:IP3_PYTHON } else { Join-Path $ProjectRoot '.venv\Scripts\python.exe' }
 $BaseImage = 'python:3.12-slim'
+$ComposeEnvArgs = if ($env:IP3_COMPOSE_EMPTY_ENV_FILE) { @('--env-file', $env:IP3_COMPOSE_EMPTY_ENV_FILE) } else { @() }
+$UseExistingImage = $env:IP3_USE_EXISTING_IMAGE -eq '1'
 $ArtifactRoot = if ($ArtifactDirectory) { $ArtifactDirectory } else { Join-Path $ProjectRoot 'reports' }
 $null = New-Item -ItemType Directory -Path $ArtifactRoot -Force
 $ComposeStarted = $false
@@ -50,11 +53,11 @@ try {
         Stop-WithFallback "缺少可用的 Docker Compose v2：$($ComposeVersion -join ' ')"
     }
 
-    & docker compose --project-name $ComposeProject -f $ComposeFile config --quiet
+    & docker compose @ComposeEnvArgs --project-name $ComposeProject -f $ComposeFile config --quiet
     if ($LASTEXITCODE -ne 0) {
         Stop-WithFallback 'IP-3 Compose 配置无效。'
     }
-    $Existing = @(& docker compose --project-name $ComposeProject -f $ComposeFile ps -a -q 2>&1)
+    $Existing = @(& docker compose @ComposeEnvArgs --project-name $ComposeProject -f $ComposeFile ps -a -q 2>&1)
     if ($LASTEXITCODE -ne 0) {
         Stop-WithFallback "无法检查 IP-3 Compose 服务：$($Existing -join ' ')"
     }
@@ -62,18 +65,38 @@ try {
         Stop-WithFallback '当前 Compose 项目已有容器；为避免影响现有容器，本次停止。'
     }
 
-    $LocalBaseImage = @(& docker image inspect $BaseImage --format '{{.Id}}' 2>&1)
-    if ($LASTEXITCODE -eq 0 -and $LocalBaseImage) {
-        & docker compose --project-name $ComposeProject -f $ComposeFile build --pull=false api-probe
+    if ($UseExistingImage) {
+        $LocalAppImage = @(& docker image inspect $Image --format '{{.Id}}' 2>&1)
+        if ($LASTEXITCODE -ne 0 -or -not $LocalAppImage) {
+            Stop-WithFallback '本地缺少 IP-3 应用镜像；不会拉取镜像。'
+        }
+        $imagePaths = @('/app/scripts/ip3_probe_app.py', '/app/insightpilot/api.py',
+            '/app/insightpilot/run_store.py', '/app/data/seed.py')
+        $hashCode = 'import hashlib,json,pathlib,sys; print(json.dumps([{"path":p,"sha256":hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()} for p in sys.argv[1:]]))'
+        $imageHashOutput = @(& docker run --rm --pull=never --entrypoint python $Image -c $hashCode @imagePaths 2>&1)
+        if ($LASTEXITCODE -ne 0) { Stop-WithFallback '无法核验本地 IP-3 镜像源码。' }
+        $imageHashes = (($imageHashOutput -join [Environment]::NewLine) | ConvertFrom-Json)
+        foreach ($imagePath in $imagePaths) {
+            $relativePath = $imagePath -replace '^/app/', ''
+            $hostPath = Join-Path $ProjectRoot ($relativePath -replace '/', '\\')
+            $hostHash = (Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $containerHash = ($imageHashes | Where-Object { $_.path -eq $imagePath } | Select-Object -First 1).sha256
+            if ($containerHash -ne $hostHash) { Stop-WithFallback '本地 IP-3 镜像与工作树源码哈希不一致。' }
+        }
     } else {
-        & docker compose --project-name $ComposeProject -f $ComposeFile build --pull api-probe
-    }
-    if ($LASTEXITCODE -ne 0) {
-        throw 'IP-3 镜像 pull/build 失败。检查 Docker Hub 与包索引网络后可安全重跑。'
+        $LocalBaseImage = @(& docker image inspect $BaseImage --format '{{.Id}}' 2>&1)
+        if ($LASTEXITCODE -eq 0 -and $LocalBaseImage) {
+            & docker compose @ComposeEnvArgs --project-name $ComposeProject -f $ComposeFile build --pull=false api-probe
+        } else {
+            & docker compose @ComposeEnvArgs --project-name $ComposeProject -f $ComposeFile build --pull api-probe
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw 'IP-3 镜像 pull/build 失败。检查 Docker Hub 与包索引网络后可安全重跑。'
+        }
     }
 
     $ComposeStarted = $true
-    & docker compose --project-name $ComposeProject -f $ComposeFile up -d --wait --wait-timeout 60 --pull never
+    & docker compose @ComposeEnvArgs --project-name $ComposeProject -f $ComposeFile up -d --wait --wait-timeout 60 --pull never
     if ($LASTEXITCODE -ne 0) {
         throw "IP-3 Compose 启动失败（退出码 $LASTEXITCODE）。检查 Docker 构建输出和包索引网络。"
     }
@@ -84,9 +107,10 @@ try {
     $McpRawErr = Join-Path $ArtifactRoot 'ip3-mcp-cancellation.stderr.raw'
     $DockerPath = (Get-Command docker -ErrorAction Stop).Source
     try {
+        $McpArguments = @('compose') + $ComposeEnvArgs + @('--project-name', $ComposeProject, '-f', $ComposeFile,
+            'exec', '-T', 'api-probe', 'python', 'scripts/probe_ip3_mcp_cancel.py')
         $McpProcess = Start-Process -FilePath $DockerPath `
-            -ArgumentList @('compose', '--project-name', $ComposeProject, '-f', $ComposeFile,
-                            'exec', '-T', 'api-probe', 'python', 'scripts/probe_ip3_mcp_cancel.py') `
+            -ArgumentList $McpArguments `
             -WorkingDirectory $ProjectRoot -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput $McpRawOut -RedirectStandardError $McpRawErr
         $McpFinished = $McpProcess.WaitForExit(120000)
@@ -125,9 +149,10 @@ finally {
         $CleanupRawErr = Join-Path $ArtifactRoot 'ip3-compose-cleanup.stderr.raw'
         try {
             $DockerPath = (Get-Command docker -ErrorAction Stop).Source
+            $CleanupArguments = @('compose') + $ComposeEnvArgs + @('--project-name', $ComposeProject,
+                '-f', $ComposeFile, 'down', '--remove-orphans', '--timeout', '10')
             $CleanupProcess = Start-Process -FilePath $DockerPath `
-                -ArgumentList @('compose', '--project-name', $ComposeProject, '-f', $ComposeFile,
-                                'down', '--remove-orphans', '--timeout', '10') `
+                -ArgumentList $CleanupArguments `
                 -WorkingDirectory $ProjectRoot -PassThru -WindowStyle Hidden `
                 -RedirectStandardOutput $CleanupRawOut -RedirectStandardError $CleanupRawErr
             $CleanupFinished = $CleanupProcess.WaitForExit(30000)

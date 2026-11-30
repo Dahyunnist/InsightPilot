@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -18,12 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from data.ip3_reliability_fixture import create_fixture
-from insightpilot.runner import read_data_identity
-from scripts.prepare_ip4_postgres import prepare
 
 COMPOSE = ROOT / "docker-compose.ip3-db-outage.yml"
 PROJECT = "insightpilot-ip3-db-outage"
-BOOTSTRAP = ROOT / "docs/postgresql-ip3-reliability-bootstrap.sql"
+COMPOSE_ENV_FILE: Path | None = None
 API_BASE = "http://127.0.0.1:58082"
 ADMIN_PASSWORD = "ip3-db-outage-test-only"
 APP_ROLE = "insightpilot_ip3_app"
@@ -32,9 +31,14 @@ QUESTION = "2026-10-05 到 2026-10-11 华东批准退款金额率是多少？"
 TOKEN = "ip3-db-outage-token"
 
 
-def compose(*args: str, check: bool = True, timeout: int = 60) -> subprocess.CompletedProcess:
-    result = subprocess.run(["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE), *args],
-                            cwd=ROOT, text=True, capture_output=True, timeout=timeout)
+def compose(*args: str, check: bool = True, timeout: int = 60,
+            env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    command = ["docker", "compose"]
+    if COMPOSE_ENV_FILE is not None:
+        command.extend(["--env-file", str(COMPOSE_ENV_FILE)])
+    command.extend(["--project-name", PROJECT, "-f", str(COMPOSE), *args])
+    result = subprocess.run(command,
+                            cwd=ROOT, env=env, text=True, capture_output=True, timeout=timeout)
     if check and result.returncode:
         raise RuntimeError(f"docker compose {' '.join(args)} failed ({result.returncode})")
     return result
@@ -125,14 +129,51 @@ def _assert_project_empty() -> None:
         raise RuntimeError("dedicated PostgreSQL test project is not empty; refusing to touch it")
 
 
+def _read_fixture_identity(fixture_path: Path) -> tuple[str | None, str | None]:
+    connection = sqlite3.connect(fixture_path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        values = dict(connection.execute("SELECT key, value FROM data_meta"))
+    finally:
+        connection.close()
+    return values.get("data_version"), values.get("data_fingerprint")
+
+
+def _prepare_postgres_in_image() -> None:
+    child_env = os.environ.copy()
+    child_env["INSIGHTPILOT_IP4_ADMIN_DSN"] = (
+        f"postgresql://postgres:{ADMIN_PASSWORD}@postgres:5432/insightpilot_ip4")
+    child_env["INSIGHTPILOT_IP4_APP_ROLE"] = APP_ROLE
+    child_env["INSIGHTPILOT_IP4_APP_PASSWORD"] = APP_PASSWORD
+    result = compose("run", "--rm", "--no-deps", "-e", "INSIGHTPILOT_IP4_ADMIN_DSN",
+                    "-e", "INSIGHTPILOT_IP4_APP_ROLE", "-e", "INSIGHTPILOT_IP4_APP_PASSWORD",
+                    "api", "python", "/workspace/scripts/prepare_ip4_postgres.py",
+                    "--database", "/workspace/data/fixture.sqlite",
+                    "--bootstrap", "/workspace/docs/postgresql-ip3-reliability-bootstrap.sql",
+                    timeout=90, env=child_env)
+    if result.returncode:
+        raise RuntimeError("synthetic PostgreSQL preparation failed inside the local app image")
+
+
 def verify(fixture_path: Path, output_path: Path) -> dict:
+    global COMPOSE_ENV_FILE
     if fixture_path.exists():
         raise RuntimeError("Refusing to overwrite the unique reliability fixture path")
+    fixture_path.parent.mkdir(parents=True, exist_ok=True)
+    configured_env = os.environ.get("IP3_COMPOSE_EMPTY_ENV_FILE")
+    if configured_env:
+        COMPOSE_ENV_FILE = Path(configured_env)
+        if not COMPOSE_ENV_FILE.is_file():
+            raise RuntimeError("Configured empty Compose environment file is unavailable")
+    else:
+        COMPOSE_ENV_FILE = fixture_path.with_suffix(".compose-empty.env")
+        if COMPOSE_ENV_FILE.exists():
+            raise RuntimeError("Refusing to overwrite the unique Compose environment file")
+        COMPOSE_ENV_FILE.write_text("", encoding="utf-8")
     _wait_ports_available()
     _assert_project_empty()
     fixture_path = create_fixture(fixture_path)
     os.environ["IP3_RELIABILITY_FIXTURE_PATH"] = str(fixture_path.resolve())
-    expected_identity = read_data_identity(fixture_path)
+    expected_identity = _read_fixture_identity(fixture_path)
     report = {"created_at_utc": datetime.now(timezone.utc).isoformat(), "status": "running",
               "scenario": "stop PostgreSQL service while API remains live; restore same container",
               "synthetic_data_only": True, "synthetic_fixture_only": True, "external_model_calls": 0,
@@ -152,8 +193,7 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
         compose_started = True
         compose("up", "-d", "postgres")
         _wait_postgres()
-        admin_dsn = f"postgresql://postgres:{ADMIN_PASSWORD}@127.0.0.1:55436/insightpilot_ip4"
-        prepare(fixture_path, admin_dsn, APP_ROLE, APP_PASSWORD, BOOTSTRAP)
+        _prepare_postgres_in_image()
         compose("up", "-d", "api")
         _wait_api()
 

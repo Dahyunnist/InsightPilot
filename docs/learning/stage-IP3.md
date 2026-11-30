@@ -224,6 +224,14 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 
 新增纯合成负例覆盖缺字段、把缺失成本标成 estimated、把未知模型声称 recorded、以及缺数据却声称 dataset 已记录。未读取 Gold、账单或业务查询数据；没有模型调用。此校验只证明公共字段 fail-closed，不增加宿主矩阵的源码/运行身份，也不证明 Collector 集成或 IP-4 评测完成。
 
+## 2026-11-30 取消竞态复核与 HTTP 组件复验
+
+复核发现取消探针已有确定性 gate：worker 进入 planner 后保持运行；探针先观测 gate，再要求同一幂等键重放为 running/202，之后才发取消请求。`test_initial_202_race_after_gate_is_not_mistaken_for_replay` 保留早到的初始 202 为失败；新增 `test_cancel_request_202_is_not_accepted_as_terminal_cancellation`，确保取消接口的 202 不能冒充最终 cancelled。终态仍要求 analysis 409、状态 cancelled、持久状态 cancelled 和 cancel_requested=true；未放宽矩阵门槛。
+
+本轮以本地既有镜像实跑 HTTP 组件，镜像内 `ip3_probe_app.py`、API、RunStore 与 seed 哈希和当前源码匹配。幂等首发/重放 200 且 run_id 相同、重放标记 true，异题冲突 409。取消重放在 gate 持有时为 202，取消请求为 202；释放后终态 HTTP 409/cancelled，RunStore 也是 cancelled。并发 1：1 个 200；并发 5：5 个 200；并发 20：8 个 200、12 个预期 429、0 个 503。模型调用 0。专用容器/网络清理通过，残留均为 0，未删卷。报告留在本机 `.tmp/ip3-cancel-idempotency-rerun-467a740a75644856a90214f53925c4e1/`；未复制原始请求 ID 或查询内容到跟踪文件。
+
+为完整矩阵复跑，可靠性 runner 新增本地镜像模式：只使用已存在镜像，并先比对镜像内关键源码 SHA；Compose 显式使用空 env 文件，避免隐式读取项目 `.env`。PostgreSQL outage verifier 改为把合成 fixture 的数据库准备交给现有应用镜像执行，宿主仅依赖标准库；Compose 只读挂载准备脚本和 bootstrap SQL。本轮用户要求暂停后续 Docker/Compose 测试，因此 DB outage/recovery、process restart 与完整矩阵尚未复跑；这些改动当前只通过离线契约测试，不能宣称完整矩阵通过。
+
 本安全发布线从 `origin/master` 提交 `236379f` 创建。后续 fetch 成功，远端 `master` 仍为该提交；远端尚无 `ip3-manifest-safe-release` 分支。
 
 ## 2026-11-30 IP-3 宿主实跑证据与发布边界

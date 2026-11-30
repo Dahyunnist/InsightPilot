@@ -24,6 +24,8 @@ services:
       - ./insightpilot:/workspace/insightpilot:ro
       - ${IP3_RELIABILITY_FIXTURE_PATH:?set a unique empty synthetic fixture path}:/workspace/data/fixture.sqlite:ro
       - ./scripts/ip3_postgres_probe_app.py:/workspace/scripts/ip3_postgres_probe_app.py:ro
+      - ./scripts/prepare_ip4_postgres.py:/workspace/scripts/prepare_ip4_postgres.py:ro
+      - ./docs/postgresql-ip3-reliability-bootstrap.sql:/workspace/docs/postgresql-ip3-reliability-bootstrap.sql:ro
     environment:
       PYTHONPATH: /workspace
       LLM_API_KEY: ip3-db-outage-no-model

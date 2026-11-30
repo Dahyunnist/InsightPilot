@@ -25,7 +25,14 @@ if (Test-Path -LiteralPath $ArtifactDirectory) {
 }
 $null = New-Item -ItemType Directory -Path $ArtifactDirectory
 $PreviousFixturePath = $env:IP3_RELIABILITY_FIXTURE_PATH
+$PreviousComposeEnvFile = $env:IP3_COMPOSE_EMPTY_ENV_FILE
+$PreviousUseExistingImage = $env:IP3_USE_EXISTING_IMAGE
+$EmptyComposeEnvFile = Join-Path $ArtifactDirectory 'compose-empty.env'
+[IO.File]::WriteAllText($EmptyComposeEnvFile, '', [Text.UTF8Encoding]::new($false))
+$ComposeEnvArgs = @('--env-file', $EmptyComposeEnvFile)
 $env:IP3_RELIABILITY_FIXTURE_PATH = Join-Path $ArtifactDirectory 'fixture.sqlite'
+$env:IP3_COMPOSE_EMPTY_ENV_FILE = $EmptyComposeEnvFile
+$env:IP3_USE_EXISTING_IMAGE = '1'
 $MatrixStarted = $false
 $CleanupChecked = $false
 
@@ -36,7 +43,7 @@ function Assert-PortAvailable([int]$Port) {
 }
 
 function Assert-ProjectEmpty([string]$Project) {
-    $items = @(& docker compose --project-name $Project ps -a -q 2>&1)
+    $items = @(& docker compose @ComposeEnvArgs --project-name $Project ps -a -q 2>&1)
     if ($LASTEXITCODE -ne 0) { throw "无法检查专用 Compose 项目 $Project。" }
     if ($items) { throw "专用 Compose 项目 $Project 已有容器；拒绝触碰。" }
 }
@@ -53,7 +60,7 @@ function Invoke-Checked {
 function Get-MatrixCleanupReport {
     $projectResults = @()
     foreach ($project in $Projects) {
-        $containerOutput = @(& docker compose --project-name $project ps -a -q 2>&1)
+        $containerOutput = @(& docker compose @ComposeEnvArgs --project-name $project ps -a -q 2>&1)
         $containerQueryPassed = $LASTEXITCODE -eq 0
         $containerIds = @($containerOutput | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 
@@ -100,7 +107,7 @@ try {
 
     $composeFiles = @('docker-compose.ip3.yml', 'docker-compose.ip3-db-outage.yml', 'docker-compose.ip3-restart.yml')
     foreach ($file in $composeFiles) {
-        & docker compose --project-name ('ip3-preflight-' + [guid]::NewGuid().ToString('N')) -f $file config --quiet
+        & docker compose @ComposeEnvArgs --project-name ('ip3-preflight-' + [guid]::NewGuid().ToString('N')) -f $file config --quiet
         if ($LASTEXITCODE -ne 0) { throw "Compose 配置检查失败：$file" }
     }
     & docker image inspect $BaseImage --format '{{.Id}}' | Out-Null
@@ -145,5 +152,9 @@ finally {
     }
     if ($null -eq $PreviousFixturePath) { Remove-Item Env:IP3_RELIABILITY_FIXTURE_PATH -ErrorAction SilentlyContinue }
     else { $env:IP3_RELIABILITY_FIXTURE_PATH = $PreviousFixturePath }
+    if ($null -eq $PreviousComposeEnvFile) { Remove-Item Env:IP3_COMPOSE_EMPTY_ENV_FILE -ErrorAction SilentlyContinue }
+    else { $env:IP3_COMPOSE_EMPTY_ENV_FILE = $PreviousComposeEnvFile }
+    if ($null -eq $PreviousUseExistingImage) { Remove-Item Env:IP3_USE_EXISTING_IMAGE -ErrorAction SilentlyContinue }
+    else { $env:IP3_USE_EXISTING_IMAGE = $PreviousUseExistingImage }
     if ((Get-Location).Path -eq $ProjectRoot) { Pop-Location }
 }
