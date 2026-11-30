@@ -7,7 +7,10 @@ import json
 from pathlib import Path
 
 
-def build_summary(http: dict, postgres: dict, restart: dict, cleanup: dict | None = None) -> dict:
+def build_summary(
+    http: dict, postgres: dict, restart: dict, cleanup: dict | None = None,
+    source_git_sha: str | None = None,
+) -> dict:
     cases = []
     for source in http.get("cases", []):
         latency = source.get("latency_ms") or {}
@@ -70,10 +73,15 @@ def build_summary(http: dict, postgres: dict, restart: dict, cleanup: dict | Non
         and http_idempotency.get("replay_header") == "true"
         and http_idempotency.get("conflict_status") == 409
         and cancellation.get("run_id")
+        and cancellation.get("running_replay_status") == 202
+        and cancellation.get("replay_header") == "true"
         and cancellation.get("cancel_status") == 202
         and cancellation.get("cancel_run_id_matches") is True
+        and cancellation.get("final_http_status") == 409
         and cancellation.get("final_status") == "cancelled"
+        and cancellation.get("final_run_id_matches") is True
         and cancellation.get("persisted_status") == "cancelled"
+        and cancellation.get("cancel_requested") is True
         and connection.get("status") == "passed"
         and connection.get("backend_terminated") is True
         and connection.get("recovery_query_completed") is True
@@ -93,6 +101,10 @@ def build_summary(http: dict, postgres: dict, restart: dict, cleanup: dict | Non
         "status": "passed" if passed else "failed",
         "synthetic_only": True,
         "model_calls": 0,
+        "source_identity": {
+            "git_sha": source_git_sha,
+            "status": "recorded" if source_git_sha else "blocked_not_recorded",
+        },
         "http_concurrency": cases,
         "idempotency": {
             "first_status": http_idempotency.get("first_status"),
@@ -103,9 +115,13 @@ def build_summary(http: dict, postgres: dict, restart: dict, cleanup: dict | Non
         },
         "cancellation": {
             "run_id": cancellation.get("run_id"),
+            "running_replay_status": cancellation.get("running_replay_status"),
+            "replay_header": cancellation.get("replay_header"),
             "cancel_status": cancellation.get("cancel_status"),
+            "final_http_status": cancellation.get("final_http_status"),
             "final_status": cancellation.get("final_status"),
             "persisted_status": cancellation.get("persisted_status"),
+            "cancel_requested": cancellation.get("cancel_requested"),
         },
         "postgres_connection": {
             "backend_terminated": connection.get("backend_terminated"),
@@ -141,11 +157,12 @@ def main() -> None:
     parser.add_argument("--restart-report", type=Path, required=True)
     parser.add_argument("--cleanup-report", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--source-git-sha")
     args = parser.parse_args()
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in
                (args.http_report, args.postgres_report, args.restart_report)]
     cleanup = json.loads(args.cleanup_report.read_text(encoding="utf-8"))
-    summary = build_summary(*reports, cleanup)
+    summary = build_summary(*reports, cleanup, source_git_sha=args.source_git_sha)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))

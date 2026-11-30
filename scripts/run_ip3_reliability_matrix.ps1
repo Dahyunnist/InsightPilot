@@ -113,6 +113,10 @@ try {
     $restartReport = Join-Path $ArtifactDirectory 'restart.json'
     $summaryReport = Join-Path $ArtifactDirectory 'summary.json'
     $cleanupReport = Join-Path $ArtifactDirectory 'cleanup.json'
+    $SourceGitSha = (& git -C $ProjectRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $SourceGitSha -notmatch '^[0-9a-f]{40}$') {
+        throw '无法读取矩阵源码提交 SHA；拒绝运行未绑定源码的矩阵。'
+    }
     $MatrixStarted = $true
     & (Join-Path $ProjectRoot 'scripts\run_ip3_compose.ps1') -ArtifactDirectory $httpDir
     if ($LASTEXITCODE -ne 0) { throw "阶段失败，退出码 $LASTEXITCODE：scripts\run_ip3_compose.ps1" }
@@ -123,7 +127,8 @@ try {
     $CleanupChecked = $true
     Invoke-Checked -File $Python -Arguments @('scripts\assemble_ip3_reliability_matrix.py', '--http-report',
         (Join-Path $httpDir 'ip3-compose-http.json'), '--postgres-report', $postgresReport,
-        '--restart-report', $restartReport, '--cleanup-report', $cleanupReport, '--output', $summaryReport)
+        '--restart-report', $restartReport, '--cleanup-report', $cleanupReport, '--output', $summaryReport,
+        '--source-git-sha', $SourceGitSha)
     if ($cleanup.status -ne 'passed') { throw "矩阵服务清理未通过；检查 $cleanupReport。" }
     Write-Output "矩阵完成：$summaryReport"
 }

@@ -131,11 +131,23 @@ class IP3ReliabilityMatrixTests(unittest.TestCase):
         self.assertNotIn("hidden", str(summary))
 
     def test_matrix_summary_passes_and_redacts_component_details(self):
-        summary = ASSEMBLER.build_summary(http_report(), postgres_report(), restart_report(), cleanup_report())
+        summary = ASSEMBLER.build_summary(
+            http_report(), postgres_report(), restart_report(), cleanup_report(),
+            source_git_sha="a" * 40,
+        )
         self.assertEqual(summary["status"], "passed")
         self.assertEqual([item["concurrency"] for item in summary["http_concurrency"]], [1, 5, 20])
         self.assertEqual(summary["compose_cleanup"]["status"], "passed")
+        self.assertEqual(summary["source_identity"]["git_sha"], "a" * 40)
+        self.assertEqual(summary["cancellation"]["running_replay_status"], 202)
+        self.assertEqual(summary["cancellation"]["replay_header"], "true")
         self.assertNotIn("hidden", str(summary))
+
+    def test_matrix_summary_fails_closed_when_running_replay_was_not_observed(self):
+        http = http_report()
+        http["cancellation"]["running_replay_status"] = 200
+        summary = ASSEMBLER.build_summary(http, postgres_report(), restart_report(), cleanup_report())
+        self.assertEqual(summary["status"], "failed")
 
     def test_http_matrix_rejects_503_and_missing_run_ids(self):
         report = http_report()
