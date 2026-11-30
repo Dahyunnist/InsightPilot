@@ -1,5 +1,11 @@
 # IP-1：查询引擎与 PostgreSQL 适配
 
+## 2026-11-30 本机依赖盘点与独立 RLS SQL canary
+
+当前工作树没有 `.venv`；已检查本机 Conda 环境及 pip wheel cache，均无 `sqlglot`；现成环境也无 `psycopg`。`tests/test_ip1_sqlite_postgres_parity.py` 因缺 `sqlglot` 无法收集，标记为 blocked；没有联网安装，也没有绕过查询安全/SQL 编译逻辑。
+
+为继续验证独立的数据库权限边界，新增标准库 runner `scripts/verify_ip1_tenant_rls_psql.py`。它仅调用本地已有 `postgres:16-alpine` 镜像中的 `psql`，在专属 Compose 项目与 tmpfs 中创建两行合成数据，实测 `current_setting('app.tenant_id', true)` 的 RLS 策略：缺 tenant 可见 0 行，tenant-a/b 各只能读自己的 marker，reader 是 `NOLOGIN/NOSUPERUSER/NOBYPASSRLS`。不使用 SQLGlot、应用数据、Gold 或模型；清理只针对本次专用项目，不删卷。本节宿主运行结果将在 runner 实测后补记。
+
 ## 2026-11-30 SQLite/PostgreSQL 合成指标 parity
 
 新增独立 runner：`scripts/run_ip1_sqlite_postgres_parity.ps1`。它用独立 Compose 项目启动 PostgreSQL 16，创建两套极小合成租户 fixture，并在 SQLite 与 PostgreSQL 执行同一 `inventory_turnover` 只读查询。对 tenant-a、tenant-b 的结果逐字段严格相等；同时检查 RLS 跨租户和缺失 tenant context 均不可见、reader 为 `NOLOGIN/NOSUPERUSER/NOBYPASSRLS`、app 非超级用户且无 `BYPASSRLS`。
