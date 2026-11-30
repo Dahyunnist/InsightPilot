@@ -102,6 +102,36 @@ def validate_ip3_otel_run_evidence(value: dict[str, Any]) -> list[str]:
     return errors
 
 
+def validate_ip3_public_run_manifest(value: dict[str, Any]) -> list[str]:
+    """Reject Collector IDs copied into a host summary that did not record them."""
+    if not isinstance(value, dict):
+        return ["public manifest must be an object"]
+    runs = value.get("runs")
+    if not isinstance(runs, list):
+        return ["runs must be a list"]
+    matrix = next((run for run in runs if isinstance(run, dict)
+                   and run.get("run_kind") == "reliability_matrix"), None)
+    collector = next((run for run in runs if isinstance(run, dict)
+                      and run.get("run_kind") == "otel_collector_trace_acceptance"), None)
+    errors = []
+    if matrix is None or collector is None:
+        return ["reliability matrix and Collector run records are required"]
+    identifiers = matrix.get("identifiers")
+    required_ids = {"run_id", "trace_id", "span_id"}
+    if not isinstance(identifiers, dict) or set(identifiers) != required_ids:
+        errors.append("reliability matrix identifiers must have fixed run/trace/span fields")
+    elif any(identifiers.get(field) is not None for field in required_ids):
+        errors.append("reliability matrix identifiers must remain null when source did not record them")
+    if matrix.get("identifier_status") != "blocked_not_recorded_in_summary":
+        errors.append("missing reliability matrix identifiers require blocked status")
+    collector_ids = collector.get("identifiers")
+    if isinstance(identifiers, dict) and isinstance(collector_ids, dict):
+        for field in required_ids:
+            if identifiers.get(field) is not None and identifiers.get(field) == collector_ids.get(field):
+                errors.append(f"Collector {field} cannot stand in for reliability matrix {field}")
+    return errors
+
+
 def build_ip3_otel_run_evidence(
     root: Path,
     *,

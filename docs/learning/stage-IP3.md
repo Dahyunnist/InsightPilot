@@ -199,3 +199,9 @@ MCP 日志有取消后的 SSE `ClosedResourceError`，同时记录 session DELET
 发现无效幂等键和同键异题冲突响应缺少 `run_id` / `X-Request-ID`。现两条 422/409 拒绝响应都返回匹配 ID；回归确认不会规划。新增限流回归确认同键重放不消耗新任务额度，下一条无键请求返回 429 与 `Retry-After`；RunStore 启动故障返回 503、带匹配 ID 且不调用规划器。
 
 IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 gold 限制，排除 32 个引用 gold 的模块后运行其余离线测试：`146 passed, 1 skipped, 50 subtests passed`。唯一 skip 为需显式启用 PostgreSQL 的集成测试。无模型请求、无外网、无容器。此结果是 gold-free 子集，不等于完整 `tests/` 全套通过，也不代表生产 SLA。
+
+## 2026-11-30 IP-3 公共 manifest 缺失 ID 校验
+
+宿主矩阵摘要没有 run/trace/span ID。公共 manifest 必须将三项保留为 null，并将 `identifier_status` 标为 `blocked_not_recorded_in_summary`。新增 fail-closed validator 与纯内存合成负例；若把独立 Collector trace 的 run ID 填进矩阵项，或把缺失字段标成 recorded，校验失败。
+
+本安全发布线从本机缓存的 `origin/master` 提交 `236379f` 创建。当前 SSH fetch 未成功，远端基线未刷新；提交不含该分支之后的历史。
