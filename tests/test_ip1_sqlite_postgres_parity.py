@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import subprocess
 import sys
+import json
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,26 @@ from scripts.verify_ip1_sqlite_postgres_parity import (
 
 
 class IP1SqlitePostgresParityTests(unittest.TestCase):
+    def test_public_host_report_is_passed_and_redacted(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-sqlite-postgres-parity-public-2026-11-30.json")
+                            .read_text(encoding="utf-8"))
+        serialized = json.dumps(report)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["source_git_sha"], "3ab872f301c630964682f6a6f2b8c368ffe1f874")
+        self.assertEqual(report["model_calls"], 0)
+        self.assertTrue(all(row["strict_equal"] for row in report["parity"]["tenants"]))
+        self.assertEqual(report["tenant_rls"]["tenant_a_foreign_snapshots"], 0)
+        self.assertEqual(report["tenant_rls"]["tenant_b_foreign_cogs"], 0)
+        self.assertFalse(report["roles"]["app_superuser"])
+        self.assertFalse(report["roles"]["app_bypass_rls"])
+        self.assertEqual(report["cleanup"]["containers_remaining"], 0)
+        self.assertEqual(report["cleanup"]["networks_remaining"], 0)
+        self.assertFalse(report["cleanup"]["volumes_removed"])
+        self.assertNotIn("E:\\\\job", serialized)
+        self.assertNotIn("127.0.0.1", serialized)
+        self.assertNotIn("password", serialized.lower())
+
     def test_verifier_imports_project_from_an_external_working_directory(self):
         root = Path(__file__).resolve().parents[1]
         script = root / "scripts/verify_ip1_sqlite_postgres_parity.py"

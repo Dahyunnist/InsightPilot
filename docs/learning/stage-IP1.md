@@ -1,5 +1,13 @@
 # IP-1：查询引擎与 PostgreSQL 适配
 
+## 2026-11-30 SQLite/PostgreSQL 合成指标 parity
+
+新增独立 runner：`scripts/run_ip1_sqlite_postgres_parity.ps1`。它用独立 Compose 项目启动 PostgreSQL 16，创建两套极小合成租户 fixture，并在 SQLite 与 PostgreSQL 执行同一 `inventory_turnover` 只读查询。对 tenant-a、tenant-b 的结果逐字段严格相等；同时检查 RLS 跨租户和缺失 tenant context 均不可见、reader 为 `NOLOGIN/NOSUPERUSER/NOBYPASSRLS`、app 非超级用户且无 `BYPASSRLS`。
+
+宿主运行通过，源码绑定 SHA `3ab872f301c630964682f6a6f2b8c368ffe1f874`；摘要见 [`ip1-sqlite-postgres-parity-public-2026-11-30.json`](../../reports/ip1-sqlite-postgres-parity-public-2026-11-30.json)。两次早期尝试分别因 verifier 导入路径和 psycopg `Connection.executemany` 不存在而失败；两次清理均通过。修复后本次 parity 与 cleanup 均通过：0 容器、0 网络残留，未删除卷。全程合成数据，模型调用 0；未读取 Gold、真实业务数据或账本。
+
+本证据只覆盖一个小型合成指标和两个合成租户，不代表完整 IP-1、全指标、生产部署或独立客户样本验收。未测量或报告 p50/p95。
+
 ## 2026-11-16 离线回归复核
 
 复核确认 PostgreSQL 宿主集成仍未在当前环境重跑；历史失败报告保持原样，不作为通过证据。本轮只增加 RLS bootstrap 静态契约检查，覆盖十张租户表的 ENABLE/FORCE RLS、可信 tenant context policy、reader SELECT 授权，并确认全局 `data_meta` 不启用 RLS。静态检查不证明 PostgreSQL 实际隔离；需要 Docker 可用宿主运行合成 canary 与查询验收。
