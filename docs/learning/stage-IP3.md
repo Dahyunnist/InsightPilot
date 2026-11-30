@@ -218,6 +218,12 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 
 宿主矩阵摘要没有 run/trace/span ID。公共 manifest 必须将三项保留为 null，并将 `identifier_status` 标为 `blocked_not_recorded_in_summary`。新增 fail-closed validator 与纯内存合成负例；若把独立 Collector trace 的 run ID 填进矩阵项，或把缺失字段标成 recorded，校验失败。
 
+## 2026-11-30 §8.1 provenance fail-closed 补强
+
+复核发现 IP-3 public manifest validator 只检查 ID，未约束 dataset/split/model/prompt/tool/runtime/scorer 和成本估算字段；宿主公共摘要也未逐项表达这些 provenance 缺口。现 validator 要求矩阵与 Collector 记录都带固定字段集及逐字段状态；来源未记录的值必须为 null+blocked，未知成本必须为 null+blocked/unmeasured。真实存在的 Collector IDs 需标记 recorded，不能借给矩阵记录。公开摘要现显式列出 run/trace/span ID 为 null+blocked，并将 dataset/split/model/prompt/tool/runtime/scorer 与成本估算标为 null+blocked/unmeasured；不从别的运行、报告或目录推断补值。
+
+新增纯合成负例覆盖缺字段、把缺失成本标成 estimated、把未知模型声称 recorded、以及缺数据却声称 dataset 已记录。未读取 Gold、账单或业务查询数据；没有模型调用。此校验只证明公共字段 fail-closed，不增加宿主矩阵的源码/运行身份，也不证明 Collector 集成或 IP-4 评测完成。
+
 本安全发布线从 `origin/master` 提交 `236379f` 创建。后续 fetch 成功，远端 `master` 仍为该提交；远端尚无 `ip3-manifest-safe-release` 分支。
 
 ## 2026-11-30 IP-3 宿主实跑证据与发布边界

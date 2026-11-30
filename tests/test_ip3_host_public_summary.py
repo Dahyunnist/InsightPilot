@@ -24,7 +24,23 @@ class IP3HostPublicSummaryTests(unittest.TestCase):
         self.assertEqual(summary["cleanup"]["status"], "passed")
         self.assertTrue(all(project["empty"] for project in summary["cleanup"]["projects"]))
 
-        forbidden = {"run_id", "question", "sql", "query_results", "gold", "ledger", "api_key"}
+        provenance = summary["manifest_provenance"]
+        self.assertEqual(summary["manifest_identifiers"], {
+            "run_id": None,
+            "trace_id": None,
+            "span_id": None,
+            "status": "blocked_not_recorded_in_summary",
+        })
+        fields = {
+            "dataset_id", "dataset_sha256", "split", "model_id", "prompt_sha256",
+            "tool_schema_sha256", "runtime_digest_sha256", "scorer_sha256", "cost_estimate_usd",
+        }
+        self.assertTrue(all(provenance[field] is None for field in fields))
+        self.assertEqual(set(provenance["field_status"]), fields)
+        self.assertTrue(all(state == "blocked" for state in provenance["field_status"].values()))
+        self.assertEqual(provenance["cost_status"], "unmeasured")
+
+        forbidden = {"question", "sql", "query_results", "gold", "ledger", "api_key"}
         self.assertFalse(forbidden.intersection(self._keys(summary)))
         self.assertTrue(summary["content_boundary"]["run_ids_omitted"])
         self.assertTrue(summary["content_boundary"]["gold_and_ledger_omitted"])

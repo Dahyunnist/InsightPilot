@@ -115,5 +115,34 @@
     "gold_and_ledger_omitted": true,
     "credentials_omitted": true,
     "absolute_paths_omitted": true
+  },
+  "manifest_provenance": {
+    "dataset_id": null,
+    "dataset_sha256": null,
+    "split": null,
+    "model_id": null,
+    "prompt_sha256": null,
+    "tool_schema_sha256": null,
+    "runtime_digest_sha256": null,
+    "scorer_sha256": null,
+    "cost_estimate_usd": null,
+    "field_status": {
+      "dataset_id": "blocked",
+      "dataset_sha256": "blocked",
+      "split": "blocked",
+      "model_id": "blocked",
+      "prompt_sha256": "blocked",
+      "tool_schema_sha256": "blocked",
+      "runtime_digest_sha256": "blocked",
+      "scorer_sha256": "blocked",
+      "cost_estimate_usd": "blocked"
+    },
+    "cost_status": "unmeasured"
+  },
+  "manifest_identifiers": {
+    "run_id": null,
+    "trace_id": null,
+    "span_id": null,
+    "status": "blocked_not_recorded_in_summary"
   }
 }
