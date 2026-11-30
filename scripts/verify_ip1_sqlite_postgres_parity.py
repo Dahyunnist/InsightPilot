@@ -164,15 +164,16 @@ def prepare_postgres(admin_dsn: str, app_role: str, app_password: str) -> dict:
             ON public.inventory_cogs_events TO insightpilot_reader
         """)
         for tenant in TENANTS:
-            connection.executemany(
-                "INSERT INTO public.inventory_daily_snapshots "
-                "(snapshot_id, category, snapshot_at, local_date, inventory_value_cents, tenant_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s)",
-                [(*row, tenant) for row in SNAPSHOTS[tenant]])
-            connection.executemany(
-                "INSERT INTO public.inventory_cogs_events "
-                "(event_id, category, sold_at, cogs_cents, tenant_id) VALUES (%s, %s, %s, %s, %s)",
-                [(*row, tenant) for row in COGS[tenant]])
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO public.inventory_daily_snapshots "
+                    "(snapshot_id, category, snapshot_at, local_date, inventory_value_cents, tenant_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    [(*row, tenant) for row in SNAPSHOTS[tenant]])
+                cursor.executemany(
+                    "INSERT INTO public.inventory_cogs_events "
+                    "(event_id, category, sold_at, cogs_cents, tenant_id) VALUES (%s, %s, %s, %s, %s)",
+                    [(*row, tenant) for row in COGS[tenant]])
         roles = {row[0]: {"superuser": row[1], "bypass_rls": row[2], "can_login": row[3]}
                  for row in connection.execute(
                      "SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles "
