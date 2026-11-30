@@ -1,7 +1,8 @@
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
-from insightpilot.metrics import METRICS, METRIC_VERSIONS, get_metric, register_metric_version
+from insightpilot.metrics import METRICS, METRIC_VERSIONS, Metric, get_metric, register_metric_version
 from insightpilot.planner import NeedsClarification, OpenAICompatiblePlanner
 
 
@@ -40,12 +41,43 @@ class MetricVersionTests(unittest.TestCase):
 
         self.assertEqual(planner.calls, 0)
 
+    def test_ineligible_candidate_is_filtered_before_planner_selection(self):
+        newer = Metric("synthetic_new", "合成新口径", "分子 / 分母", "UTC", "approved",
+                       effective_from="2026-10-01")
+        older = Metric("synthetic_old", "合成旧口径", "分子 / 分母", "UTC", "approved",
+                       effective_from="2026-01-01")
+
+        class CandidateSelectingPlanner(OpenAICompatiblePlanner):
+            def __init__(self):
+                self.use_metric_retrieval = True
+                self.candidates_seen = []
+
+            def _complete(self, _question, candidates, _allowed):
+                self.candidates_seen = list(candidates)
+                return {"clarify": False, "metric_id": candidates[0],
+                        "start_date": "2026-05-01", "end_date_exclusive": "2026-05-02",
+                        "comparison_periods": [], "region": None, "dimension": None}
+
+        planner = CandidateSelectingPlanner()
+        with patch.dict(METRICS, {newer.metric_id: newer, older.metric_id: older}), \
+                patch("insightpilot.planner.retrieve_metrics", return_value=[newer, older]):
+            plan = planner.plan("2026-05-01 至 2026-05-01 合成指标")
+
+        self.assertEqual(planner.candidates_seen, [older.metric_id])
+        self.assertEqual(plan.metric_id, older.metric_id)
+
     def test_reversed_dates_clarify_before_model(self):
         planner = self.CountingPlanner()
 
         with self.assertRaises(NeedsClarification):
             planner.plan("2026-10-02 至 2026-10-01 批准退款金额率")
 
+        self.assertEqual(planner.calls, 0)
+
+    def test_ambiguous_refund_rate_clarifies_without_provider_call(self):
+        planner = self.CountingPlanner()
+        with self.assertRaises(NeedsClarification):
+            planner.plan("2026-10-01 至 2026-10-01 退款率")
         self.assertEqual(planner.calls, 0)
 
     def test_current_and_legacy_default_version_selection(self):

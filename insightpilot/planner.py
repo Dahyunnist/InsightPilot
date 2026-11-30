@@ -247,10 +247,13 @@ class OpenAICompatiblePlanner:
                                      ["approved_refund_order_rate", "approved_refund_amount_rate"], reason)
         if use_metric_retrieval and not candidates:
             raise NeedsClarification("未识别到当前目录支持的指标；请明确业务指标与口径。")
-        if candidates and all(any(period[0] < metric.effective_from for period in source_periods)
-                              for metric in candidates):
+        eligible_candidates = [metric for metric in candidates
+                               if all(period[0] >= metric.effective_from for period in source_periods)]
+        if candidates and not eligible_candidates:
             versions = ", ".join(sorted({metric.effective_from for metric in candidates}))
             raise NeedsClarification(f"所选指标定义自 {versions} 起生效；请提供该日期之后的时间窗。")
+        if candidates:
+            candidates = eligible_candidates
         candidate_ids = [metric.metric_id for metric in candidates]
         allowed_metric_ids = candidate_ids if use_metric_retrieval else list(METRICS)
         try:
