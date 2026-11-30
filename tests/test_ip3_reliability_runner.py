@@ -21,7 +21,7 @@ class IP3ReliabilityRunnerTests(unittest.TestCase):
         self.assertIsNotNone(powershell)
         command = (
             "$tokens=$null; $errors=$null; "
-            "[System.Management.Automation.Language.Parser]::ParseFile(" 
+            "[System.Management.Automation.Language.Parser]::ParseFile("
             "$env:IP3_SCRIPT_PATH,[ref]$tokens,[ref]$errors)|Out-Null; "
             "if($errors.Count){$errors|ForEach-Object{Write-Error $_.Message};exit 1}; "
             "Write-Output IP3_MATRIX_PS_PARSE_OK"
