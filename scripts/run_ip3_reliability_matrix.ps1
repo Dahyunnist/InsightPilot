@@ -6,7 +6,7 @@
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$Python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+$Python = if ($env:IP3_PYTHON) { $env:IP3_PYTHON } else { Join-Path $ProjectRoot '.venv\Scripts\python.exe' }
 $BaseImage = 'python:3.12-slim'
 $Projects = @('insightpilot-ip3-compose', 'insightpilot-ip3-db-outage', 'insightpilot-ip3-restart')
 $Ports = @(58080, 55436, 58082, 58081)
