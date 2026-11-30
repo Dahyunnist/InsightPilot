@@ -4,7 +4,9 @@
 
 当前工作树没有 `.venv`；已检查本机 Conda 环境及 pip wheel cache，均无 `sqlglot`；现成环境也无 `psycopg`。`tests/test_ip1_sqlite_postgres_parity.py` 因缺 `sqlglot` 无法收集，标记为 blocked；没有联网安装，也没有绕过查询安全/SQL 编译逻辑。
 
-为继续验证独立的数据库权限边界，新增标准库 runner `scripts/verify_ip1_tenant_rls_psql.py`。它仅调用本地已有 `postgres:16-alpine` 镜像中的 `psql`，在专属 Compose 项目与 tmpfs 中创建两行合成数据，实测 `current_setting('app.tenant_id', true)` 的 RLS 策略：缺 tenant 可见 0 行，tenant-a/b 各只能读自己的 marker，reader 是 `NOLOGIN/NOSUPERUSER/NOBYPASSRLS`。不使用 SQLGlot、应用数据、Gold 或模型；清理只针对本次专用项目，不删卷。本节宿主运行结果将在 runner 实测后补记。
+为继续验证独立的数据库权限边界，新增标准库 runner `scripts/verify_ip1_tenant_rls_psql.py`。它仅调用本地已有 `postgres:16-alpine` 镜像中的 `psql`，在专属 Compose 项目与 tmpfs 中创建两行合成数据，实测 `current_setting('app.tenant_id', true)` 的 RLS 策略：缺 tenant 可见 0 行，tenant-a/b 各只能读自己的 marker，reader 是 `NOLOGIN/NOSUPERUSER/NOBYPASSRLS`。不使用 SQLGlot、应用数据、Gold 或模型；清理只针对本次专用项目，不删卷。
+
+宿主 SQL canary 通过，源码 SHA `f2908c89f7ac3cdd7d3dd6ad7cdbdfc5b1552a36`；报告保存在 `.tmp/ip1-rls-psql-ek5inc85/report.json`。四项断言全通过；专属容器与网络各剩 0，未删除卷，未拉取镜像。离线 RLS 组 `7 passed, 10 subtests passed`。SQLite/PostgreSQL parity pytest 仍因 `sqlglot` 缺失无法收集，状态为 blocked；本 SQL canary 只证明 PostgreSQL RLS tenant context 隔离，不替代 parity 验收或应用查询路径验收。
 
 ## 2026-11-30 SQLite/PostgreSQL 合成指标 parity
 
