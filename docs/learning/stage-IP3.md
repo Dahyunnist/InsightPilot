@@ -1,5 +1,13 @@
 # IP-3 学习记录：HTTP 服务与运行边界
 
+## 2026-11-30 合成并发阶梯与幂等恢复
+
+现有隔离 Compose runner 已支持本地合成 SQLite HTTP 的 1/5/20 并发、同键重放、键冲突、PostgreSQL outage/recovery 与连接池恢复；无需新增 harness。安全分支源码 SHA `692c9bb8e2d431390a935859de76d52e88a5b2ea` 上单轮宿主矩阵通过，模型/API 外呼为 0，镜像和 pip 安装层命中本地缓存，未执行镜像拉取。真实采样：并发 1 为 p50/p95 `224.262/224.262 ms`，1/1 成功；并发 5 为 `220.292/227.801 ms`，5/5 成功；并发 20 为 `21.133/274.459 ms`，8 成功、12 个 429、0 个 503。20 并发的统计包含快速返回的 429，不能解读为成功请求延迟或稳定吞吐；这是一轮同步 burst，不代表生产容量或 SLA。
+
+幂等：首次/同键重放均 HTTP 200 且同一 run，换键内容冲突 HTTP 409；PostgreSQL outage 返回 502，同键重放保持相同 run，恢复后查询 HTTP 200。恢复后池 `pool_size=1`、`pool_available=1`、`requests_waiting=0`。三个专用 Compose 项目清理后均为 0 容器、0 网络，未删卷。服务就绪 60 秒、HTTP 请求最长 15 秒、MCP 取消 120 秒、子 runner 清理 30 秒均有界。
+
+脱敏数据与原始 summary/cleanup SHA-256：`reports/ip3-reliability-performance-public-2026-11-30.json`。原始矩阵文件保留于本地未跟踪 `.tmp/`，公开报告省略 run ID、问题、SQL、结果与路径。只采一轮；需重复样本和环境控制后，才能讨论延迟稳定性。
+
 ## 2026-11-30 安全发布分支取消重放修复
 
 取消探针为每轮运行生成唯一 `Idempotency-Key`，避免旧的活动 run 让新探针只收到 202、随后观察不到本轮 replay。仅回移 IP-3 合成可靠性 runner 及其测试/Compose 依赖；未包含账本、gold、IP-4 数据或用户报告。既有公共宿主摘要由回归测试校验：运行中 replay 为 202、取消为 202、持久终态为 `cancelled`，三个专用 Compose 项目无容器/网络且不删卷。此前 `2b745d8` 摘要没有记录源码 SHA；本轮须在安全分支提交后重跑矩阵，再保存摘要 SHA 与提交 SHA 的绑定证明，不能追认旧运行绑定当前代码。
