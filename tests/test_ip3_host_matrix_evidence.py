@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = ROOT / "reports/ip3-reliability-host-public-summary-2026-11-30.json"
 WINDOWS_ABSOLUTE_PATH = re.compile(r"(?i)(?<![A-Za-z0-9])[A-Z]:[\\/][^\s\"'<>|?*]+")
+ATTESTATION = ROOT / "reports/ip3-reliability-host-public-attestation-2026-11-30.json"
+UUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
 
 class IP3HostMatrixEvidenceTests(unittest.TestCase):
@@ -40,6 +42,19 @@ class IP3HostMatrixEvidenceTests(unittest.TestCase):
         content = SUMMARY.read_text(encoding="utf-8")
         self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
         self.assertIs(report["content_boundary"]["absolute_paths_omitted"], True)
+
+    def test_source_bound_public_attestation_is_redacted_and_passed(self):
+        content = ATTESTATION.read_text(encoding="utf-8-sig")
+        report = json.loads(content)
+        self.assertEqual(report["status"], "passed")
+        self.assertRegex(report["source_git_sha"], r"^[0-9a-f]{40}$")
+        self.assertEqual(report["cancellation"]["running_replay_status"], 202)
+        self.assertEqual(report["cancellation"]["final_status"], "cancelled")
+        self.assertEqual(report["cleanup"]["containers_remaining"], 0)
+        self.assertEqual(report["cleanup"]["networks_remaining"], 0)
+        self.assertEqual(len(report["raw_artifact_sha256"]["summary"]), 64)
+        self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
+        self.assertIsNone(UUID.search(content))
 
 
 if __name__ == "__main__":

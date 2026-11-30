@@ -4,7 +4,7 @@
 
 取消探针为每轮运行生成唯一 `Idempotency-Key`，避免旧的活动 run 让新探针只收到 202、随后观察不到本轮 replay。仅回移 IP-3 合成可靠性 runner 及其测试/Compose 依赖；未包含账本、gold、IP-4 数据或用户报告。既有公共宿主摘要由回归测试校验：运行中 replay 为 202、取消为 202、持久终态为 `cancelled`，三个专用 Compose 项目无容器/网络且不删卷。此前 `2b745d8` 摘要没有记录源码 SHA；本轮须在安全分支提交后重跑矩阵，再保存摘要 SHA 与提交 SHA 的绑定证明，不能追认旧运行绑定当前代码。
 
-定向离线回归：`tests/test_ip3_compose_runner.py`、`tests/test_ip3_reliability_runner.py`、`tests/test_ip3_reliability_matrix.py`、`tests/test_ip3_http_probe.py`、`tests/test_ip3_postgres_fixture.py`、`tests/test_ip3_process_restart_probe.py`、`tests/test_ip3_host_matrix_evidence.py` 共 23 项通过。宿主矩阵尚待安全分支代码提交后复跑；这些测试不等于宿主验收。
+定向离线回归：`tests/test_ip3_compose_runner.py`、`tests/test_ip3_reliability_runner.py`、`tests/test_ip3_reliability_matrix.py`、`tests/test_ip3_http_probe.py`、`tests/test_ip3_postgres_fixture.py`、`tests/test_ip3_process_restart_probe.py`、`tests/test_ip3_host_matrix_evidence.py` 共 25 项通过。安全分支提交 `0c0f96e1a7cc91cf352476432336519372d2fa86` 上真实 Docker 合成宿主矩阵通过，summary 将该 SHA 记录为源码身份；取消运行中 replay 202、cancel 202、持久终态 `cancelled`。PostgreSQL outage/recovery 为 502/200，重启后状态为 `interrupted`。清理证明三专用 Compose 项目共 0 容器、0 网络，卷未删除。模型调用为 0。脱敏公开证明及原始 summary/cleanup 的 SHA-256 在 `reports/ip3-reliability-host-public-attestation-2026-11-30.json`；原始产物保留于未跟踪 `.tmp/`。此证据仅覆盖固定 planner 与合成 SQLite/PostgreSQL，不代表 Collector 集成、生产负载或 IP-4 双后端模型评测通过。
 
 ## 2026-11-14 请求超时的持久取消标记
 
