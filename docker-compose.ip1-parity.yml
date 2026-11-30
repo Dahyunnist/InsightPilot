@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    pull_policy: never
+    environment:
+      POSTGRES_DB: insightpilot_ip1_parity
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${IP1_PARITY_ADMIN_PASSWORD:?runner-generated password required}
+    ports:
+      - "127.0.0.1:${IP1_PARITY_PORT:?runner-selected loopback port required}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d insightpilot_ip1_parity"]
+      interval: 1s
+      timeout: 2s
+      retries: 30

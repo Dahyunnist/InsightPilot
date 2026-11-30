@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from insightpilot.planner import QueryPlan
+from insightpilot.query_engine import SQLiteQueryEngine
+from insightpilot.sql import compile_query
+from scripts.verify_ip1_sqlite_postgres_parity import (
+    create_sqlite_fixture, strict_rows_equal, tenant_rls_passes,
+)
+
+
+class IP1SqlitePostgresParityTests(unittest.TestCase):
+    def test_small_synthetic_metric_query_runs_on_sqlite(self):
+        with tempfile.TemporaryDirectory(prefix="ip1-parity-") as temp_dir:
+            database = Path(temp_dir) / "tenant-a.sqlite"
+            create_sqlite_fixture(database, "tenant-a")
+            plan = QueryPlan("inventory_turnover", "2026-11-01", "2026-11-03", None,
+                             "inventory_category")
+            rows, data_version = SQLiteQueryEngine(database).execute_readonly(compile_query(plan))
+
+        self.assertEqual(data_version, "ip1-parity-synthetic-v1")
+        self.assertEqual(rows, [
+            {"group_value": "alpha", "numerator_cents": 10_000,
+             "denominator_cents": 20_000.0, "value": 0.5},
+            {"group_value": "nulls", "numerator_cents": 0,
+             "denominator_cents": None, "value": None},
+            {"group_value": "zero", "numerator_cents": 100,
+             "denominator_cents": 0.0, "value": None},
+        ])
+
+    def test_metric_results_require_exact_row_equality(self):
+        sqlite_rows = [
+            {"group_value": "alpha", "numerator_cents": 10_000,
+             "denominator_cents": 20_000.0, "value": 0.5}
+        ]
+        self.assertTrue(strict_rows_equal(sqlite_rows, [dict(sqlite_rows[0])]))
+        self.assertFalse(strict_rows_equal(sqlite_rows, [{**sqlite_rows[0], "value": 0.5000001}]))
+        self.assertFalse(strict_rows_equal(sqlite_rows, []))
+
+    def test_tenant_rls_gate_fails_on_foreign_or_unscoped_rows(self):
+        probes = {
+            "tenant-a": {"own_snapshots": 2, "own_cogs": 2,
+                         "foreign_snapshots": 0, "foreign_cogs": 0},
+            "tenant-b": {"own_snapshots": 2, "own_cogs": 2,
+                         "foreign_snapshots": 0, "foreign_cogs": 0},
+            "missing": {"visible_snapshots": 0, "visible_cogs": 0},
+        }
+        self.assertTrue(tenant_rls_passes(probes))
+        probes["tenant-a"]["foreign_cogs"] = 1
+        self.assertFalse(tenant_rls_passes(probes))
+        probes["tenant-a"]["foreign_cogs"] = 0
+        probes["missing"]["visible_snapshots"] = 1
+        self.assertFalse(tenant_rls_passes(probes))
+
+    def test_dedicated_runner_is_local_bounded_and_never_removes_volumes(self):
+        root = Path(__file__).resolve().parents[1]
+        compose = (root / "docker-compose.ip1-parity.yml").read_text(encoding="utf-8")
+        runner = (root / "scripts/run_ip1_sqlite_postgres_parity.ps1").read_text(encoding="utf-8")
+        self.assertIn("pull_policy: never", compose)
+        self.assertIn("127.0.0.1:", compose)
+        self.assertIn("tmpfs:", compose)
+        self.assertNotIn("volumes:", compose)
+        self.assertIn("--env-file $envFile", runner)
+        self.assertIn("--wait-timeout 60 --pull never", runner)
+        self.assertIn("-TimeoutMs 60000", runner)
+        self.assertIn("-TimeoutMs 30000", runner)
+        self.assertIn("down', '--remove-orphans'", runner)
+        self.assertNotIn("down -v", runner.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()
