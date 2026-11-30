@@ -204,4 +204,10 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 
 宿主矩阵摘要没有 run/trace/span ID。公共 manifest 必须将三项保留为 null，并将 `identifier_status` 标为 `blocked_not_recorded_in_summary`。新增 fail-closed validator 与纯内存合成负例；若把独立 Collector trace 的 run ID 填进矩阵项，或把缺失字段标成 recorded，校验失败。
 
-本安全发布线从本机缓存的 `origin/master` 提交 `236379f` 创建。当前 SSH fetch 未成功，远端基线未刷新；提交不含该分支之后的历史。
+本安全发布线从 `origin/master` 提交 `236379f` 创建。后续 fetch 成功，远端 `master` 仍为该提交；远端尚无 `ip3-manifest-safe-release` 分支。
+
+## 2026-11-30 IP-3 宿主实跑证据与发布边界
+
+真实 Docker 合成宿主矩阵的脱敏摘要：`reports/ip3-reliability-host-public-summary-2026-11-30.json`。原始 summary、HTTP、PostgreSQL、restart 与 cleanup 产物保留在相邻本地工作区 `.tmp/ip3-cancel-retest-elevated-d85acd80051a4e93be474eb3e7aa46ae/`；摘要含各原始文件 SHA-256，可核对本机证据。矩阵状态 passed，取消阶段先观察 running replay 202，再接受取消 202，终态 HTTP 409 / cancelled；清理证明三个专用项目均为 0 容器、0 网络，未删卷。全程模型/API 外呼为 0。
+
+原始矩阵没有记录 `git_sha`，因此摘要把源码身份留为 null/blocked，不能据此宣称该报告绑定到本安全分支。当前发布线仅含 IP-3 manifest validator 与纯合成负例；本轮取消键修复尚未安全移植到这条旧基线。远端 branch 目标不存在，暂不创建/推送，等待把完整 IP-3 probe 支撑代码安全回移并绑定可复现证据。该矩阵为有限合成样本，不证明生产 SLA；IP-4 双后端模型评测仍未完成。
