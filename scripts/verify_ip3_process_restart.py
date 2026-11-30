@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -28,7 +29,7 @@ def compose(*args: str, check: bool = True, timeout: int = 60) -> subprocess.Com
         cwd=ROOT, text=True, capture_output=True, timeout=timeout,
     )
     if check and result.returncode:
-        raise RuntimeError(f"docker compose {' '.join(args)} failed ({result.returncode}): {result.stderr.strip()}")
+        raise RuntimeError(f"docker compose {' '.join(args)} failed ({result.returncode})")
     return result
 
 
@@ -56,7 +57,8 @@ def _initial_request() -> dict:
     try:
         status, body, _headers = api("POST", "/analysis", payload={"question": QUESTION},
                                      idempotency=True, timeout=12)
-        return {"http_status": status, "body": body}
+        return {"http_status": status, "status": body.get("status"),
+                "run_id": body.get("run_id")}
     except (OSError, TimeoutError, urllib.error.URLError) as exc:
         return {"transport_error": type(exc).__name__}
 
@@ -71,6 +73,29 @@ def _wait_health(timeout: float = 30) -> None:
             pass
         time.sleep(0.2)
     raise TimeoutError("Compose API health did not recover within 30 seconds")
+
+
+def _wait_planner_start(baseline: int, request_future, timeout: float = 8) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if request_future.done():
+            raise RuntimeError("initial analysis request completed before planner-start signal")
+        status, body, _headers = api("GET", "/_probe/planner-start-count", timeout=1)
+        if status == 200 and body.get("count", 0) > baseline:
+            return
+        time.sleep(0.1)
+    raise TimeoutError("synthetic planner did not start before restart probe deadline")
+
+
+def _safe_exception_message(exc: Exception) -> str:
+    message = str(exc)
+    message = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", message)
+    message = re.sub(
+        r"(?i)(api[_-]?key|access[_-]?token|token|password|secret)(\s*[=:]\s*)[^\s,;]+",
+        r"\1\2[REDACTED]", message,
+    )
+    message = re.sub(r"(?i)([?&](?:token|key|password|secret)=)[^&\s]+", r"\1[REDACTED]", message)
+    return message[:240]
 
 
 def _container_id() -> str:
@@ -91,41 +116,55 @@ def _image_id() -> str:
 
 def verify() -> dict:
     started_at = time.perf_counter()
-    image_id = _image_id()
-    existing = compose("ps", "-q")
-    if existing.stdout.strip():
-        raise RuntimeError(f"Compose project {PROJECT} already has a container; refusing to touch it")
-
     started = False
+    phase = "inspect_local_image"
     report = {
-        "suite_id": "insightpilot-ip3-forced-process-restart",
-        "image": IMAGE,
-        "image_id": image_id,
-        "python_runtime": "3.12.15",
         "synthetic_only": True,
         "model_calls": 0,
         "external_api_calls": 0,
         "transport": "FastAPI HTTP through localhost port mapping",
         "network": "local Compose bridge; fixed planner makes no external calls",
         "termination_signal": "SIGKILL",
-        "persistent_volumes": 0,
     }
     try:
+        _image_id()
+        phase = "check_dedicated_project_empty"
+        existing = compose("ps", "-q")
+        if existing.stdout.strip():
+            raise RuntimeError(f"Compose project {PROJECT} already has a container; refusing to touch it")
+
+        phase = "start_compose_service"
         compose("up", "-d", "--wait", "--pull", "never")
         started = True
+        phase = "wait_initial_health"
         _wait_health()
+        phase = "read_initial_container_id"
         before_id = _container_id()
 
         from concurrent.futures import ThreadPoolExecutor
 
+        phase = "read_planner_start_baseline"
+        baseline_status, baseline_body, _headers = api("GET", "/_probe/planner-start-count")
+        if baseline_status != 200 or not isinstance(baseline_body.get("count"), int):
+            raise RuntimeError("synthetic planner-start signal unavailable")
         with ThreadPoolExecutor(max_workers=1) as executor:
+            phase = "send_initial_analysis_request"
             request_future = executor.submit(_initial_request)
-            deadline = time.monotonic() + 10
+            phase = "wait_for_initial_planner_start"
+            _wait_planner_start(baseline_body["count"], request_future)
+            phase = "observe_running_idempotent_replay"
+            deadline = time.monotonic() + 8
             pending = None
             while time.monotonic() < deadline:
-                status, body, headers = api(
-                    "POST", "/analysis", payload={"question": QUESTION}, idempotency=True,
-                )
+                try:
+                    status, body, headers = api(
+                        "POST", "/analysis", payload={"question": QUESTION}, idempotency=True,
+                    )
+                except (OSError, TimeoutError, urllib.error.URLError):
+                    if request_future.done():
+                        raise RuntimeError("initial analysis request ended before replay was observed")
+                    time.sleep(0.1)
+                    continue
                 if status == 202 and body.get("status") == "running":
                     pending = {"run_id": body.get("run_id"), "replay_header": headers.get("idempotency-replay")}
                     break
@@ -136,25 +175,30 @@ def verify() -> dict:
                 raise TimeoutError("did not observe an idempotent replay of the active run")
 
             report["pending_replay"] = {"http_status": 202, **pending}
+            phase = "kill_dedicated_api_container"
             compose("kill", "--signal", "SIGKILL", "api-probe")
+            phase = "collect_interrupted_initial_request"
             interrupted_request = request_future.result(timeout=10)
+            phase = "restart_dedicated_compose_service"
             compose("up", "-d", "--wait", "--pull", "never")
+            phase = "wait_recovered_health"
             _wait_health()
+            phase = "read_recovered_container_id"
             after_id = _container_id()
 
+        phase = "read_interrupted_run_state"
         status, record, _headers = api("GET", f"/runs/{pending['run_id']}")
+        phase = "verify_idempotent_retry"
         replay_status, replay_body, replay_headers = api(
             "POST", "/analysis", payload={"question": QUESTION}, idempotency=True,
         )
         report.update({
-            "container_id_preserved": before_id == after_id,
-            "container_id_before": before_id,
-            "container_id_after": after_id,
+            "container_id_stable": before_id == after_id,
             "inflight_request_after_kill": interrupted_request,
             "recovered_run": {"http_status": status, "status": record.get("status"),
                               "result_present": record.get("result") is not None},
             "idempotent_retry": {"http_status": replay_status, "status": replay_body.get("status"),
-                                 "reason": replay_body.get("reason"),
+                                 "reason": replay_body.get("reason"), "run_id": replay_body.get("run_id"),
                                  "replay_header": replay_headers.get("idempotency-replay")},
         })
         report["passed"] = bool(
@@ -171,12 +215,17 @@ def verify() -> dict:
             report["failure"] = "recovered state or replay did not match interrupted-run contract"
     except Exception as exc:
         report["passed"] = False
-        report["failure"] = f"{type(exc).__name__}: {exc}"
+        report["failure_phase"] = phase
+        report["failure_class"] = type(exc).__name__
+        safe_message = _safe_exception_message(exc)
+        if safe_message:
+            report["failure_message"] = safe_message
     finally:
         if started:
             cleanup = compose("down", check=False)
             report["compose_cleanup"] = cleanup.returncode == 0
-            report["cleanup_error"] = cleanup.stderr.strip() if cleanup.returncode else None
+            if cleanup.returncode:
+                report["cleanup_error"] = "dedicated Compose cleanup failed"
         else:
             report["compose_cleanup"] = True
     report["duration_seconds"] = round(time.perf_counter() - started_at, 3)

@@ -1,5 +1,11 @@
 # IP-3 学习记录：HTTP 服务与运行边界
 
+## 2026-11-30 安全发布分支取消重放修复
+
+取消探针为每轮运行生成唯一 `Idempotency-Key`，避免旧的活动 run 让新探针只收到 202、随后观察不到本轮 replay。仅回移 IP-3 合成可靠性 runner 及其测试/Compose 依赖；未包含账本、gold、IP-4 数据或用户报告。既有公共宿主摘要由回归测试校验：运行中 replay 为 202、取消为 202、持久终态为 `cancelled`，三个专用 Compose 项目无容器/网络且不删卷。此前 `2b745d8` 摘要没有记录源码 SHA；本轮须在安全分支提交后重跑矩阵，再保存摘要 SHA 与提交 SHA 的绑定证明，不能追认旧运行绑定当前代码。
+
+定向离线回归：`tests/test_ip3_compose_runner.py`、`tests/test_ip3_reliability_runner.py`、`tests/test_ip3_reliability_matrix.py`、`tests/test_ip3_http_probe.py`、`tests/test_ip3_postgres_fixture.py`、`tests/test_ip3_process_restart_probe.py`、`tests/test_ip3_host_matrix_evidence.py` 共 23 项通过。宿主矩阵尚待安全分支代码提交后复跑；这些测试不等于宿主验收。
+
 ## 2026-11-14 请求超时的持久取消标记
 
 API 请求等待超过 `request_timeout_seconds` 时此前只设置内存取消事件，`/runs/{id}` 的持久记录仍显示 `cancel_requested=false`。现在 504 返回前先尝试写入 RunStore 取消标记，再设置协作事件；若存储暂时不可用，仍发送内存取消信号。新增不启动 ASGI/asyncio 的同步 endpoint 回归：确认 504 后记录为 `running` 且 `cancel_requested=true`，释放固定阻塞 planner 后最终落为 `cancelled`；同一幂等键随后重放返回原 run 的 409，不会二次规划。真实供应商 SDK 是否响应取消信号仍需独立宿主验证；此改动只覆盖 API 与 RunStore 的协作取消语义。

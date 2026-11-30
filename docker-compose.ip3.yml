@@ -1,5 +1,6 @@
 services:
   api-probe:
+    image: insightpilot-api-probe:latest
     build:
       context: .
       dockerfile: Dockerfile.ip3
