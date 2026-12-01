@@ -99,30 +99,49 @@ class IP3ReliabilityRunnerTests(unittest.TestCase):
             self.assertTrue(output.is_file())
             self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["output"], str(output))
 
-    def test_compose_child_receives_artifact_directory_as_named_parameter(self):
+    def test_compose_child_captures_stdout_stderr_and_exit_code(self):
         powershell = shutil.which("powershell")
         self.assertIsNotNone(powershell, "Windows PowerShell 5.1 is required for script parameter regression")
-        script = SCRIPT_PATH.read_text(encoding="utf-8-sig")
-        self.assertIn("& (Join-Path $ProjectRoot 'scripts\\run_ip3_compose.ps1') -ArtifactDirectory $httpDir", script)
-        self.assertNotIn("Invoke-Checked -File (Join-Path $ProjectRoot 'scripts\\run_ip3_compose.ps1')", script)
         with tempfile.TemporaryDirectory(prefix="ip3 child args with spaces ") as temp_name:
             temp = Path(temp_name)
-            child = temp / "capture artifact directory.ps1"
-            output = temp / "captured directory.txt"
+            child = temp / "synthetic child.ps1"
+            stdout = temp / "child stdout.log"
+            stderr = temp / "child stderr.log"
             child.write_text(
                 "param([string]$ArtifactDirectory)\n"
-                "[IO.File]::WriteAllText($env:IP3_TEST_OUTPUT,$ArtifactDirectory)\n",
+                "[Console]::Out.WriteLine('stdout:' + $ArtifactDirectory)\n"
+                "[Console]::Error.WriteLine('stderr:synthetic-child-failure')\n"
+                "exit 17\n",
                 encoding="utf-8",
             )
-            command = "& $env:IP3_TEST_CHILD -ArtifactDirectory $env:IP3_TEST_ARTIFACT"
+            command = (
+                "$tokens=$null; $errors=$null; "
+                "$ast=[System.Management.Automation.Language.Parser]::ParseFile($env:IP3_SCRIPT_PATH,[ref]$tokens,[ref]$errors); "
+                "$protect=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Protect-IP3DiagnosticText'},$true); "
+                "$function=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-IP3ComposeChild'},$true); "
+                "if($errors.Count -or $null -eq $protect -or $null -eq $function){exit 2}; "
+                ". ([scriptblock]::Create($protect.Extent.Text)); "
+                ". ([scriptblock]::Create($function.Extent.Text)); "
+                "$code=Invoke-IP3ComposeChild -ScriptPath $env:IP3_TEST_CHILD "
+                "-ChildArtifactDirectory $env:IP3_TEST_ARTIFACT -StdoutPath $env:IP3_TEST_STDOUT "
+                "-StderrPath $env:IP3_TEST_STDERR; Write-Output ('exit:' + $code)"
+            )
             env = os.environ.copy()
-            env.update({"IP3_TEST_CHILD": str(child), "IP3_TEST_ARTIFACT": str(temp / "artifact with spaces"),
-                        "IP3_TEST_OUTPUT": str(output)})
+            env.update({"IP3_SCRIPT_PATH": str(SCRIPT_PATH), "IP3_TEST_CHILD": str(child),
+                        "IP3_TEST_ARTIFACT": str(temp / "artifact with spaces"),
+                        "IP3_TEST_STDOUT": str(stdout), "IP3_TEST_STDERR": str(stderr)})
             result = subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
                                     cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
                                     errors="replace", timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(output.read_text(encoding="utf-8"), env["IP3_TEST_ARTIFACT"])
+            self.assertIn("exit:17", result.stdout, msg=(
+                f"stdout={result.stdout!r} stderr={result.stderr!r}; "
+                f"child_stdout={stdout.read_text(encoding='utf-8')!r}; "
+                f"child_stderr={stderr.read_text(encoding='utf-8')!r}"
+            ))
+            self.assertEqual(stdout.read_text(encoding="utf-8").strip(),
+                             "stdout:" + env["IP3_TEST_ARTIFACT"])
+            self.assertIn("stderr:synthetic-child-failure", stderr.read_text(encoding="utf-8"))
 
     def test_cleanup_report_detects_leftover_project_network(self):
         powershell = shutil.which("powershell") or shutil.which("pwsh")

@@ -57,6 +57,47 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) { throw "阶段失败，退出码 $LASTEXITCODE：$File" }
 }
 
+function Protect-IP3DiagnosticText([string]$Text) {
+    $Text = $Text -replace '(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+', '$1[REDACTED]'
+    return $Text -replace '(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^\s,;]+', '$1[REDACTED]'
+}
+
+function Invoke-IP3ComposeChild {
+    param(
+        [Parameter(Mandatory = $true)][string]$ScriptPath,
+        [Parameter(Mandatory = $true)][string]$ChildArtifactDirectory,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][string]$StderrPath
+    )
+    $PowerShellExe = (Get-Process -Id $PID).Path
+    $Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $ScriptPath +
+        '" -ArtifactDirectory "' + $ChildArtifactDirectory + '"'
+    $ChildWorkingDirectory = Split-Path -Parent (Split-Path -Parent $ScriptPath)
+    $RawStdoutPath = $StdoutPath + '.raw'
+    $RawStderrPath = $StderrPath + '.raw'
+    try {
+        $Process = Start-Process -FilePath $PowerShellExe -ArgumentList $Arguments `
+            -WorkingDirectory $ChildWorkingDirectory -PassThru -Wait -WindowStyle Hidden `
+            -RedirectStandardOutput $RawStdoutPath -RedirectStandardError $RawStderrPath
+        $Process.Refresh()
+        $ChildStdout = if (Test-Path -LiteralPath $RawStdoutPath) {
+            [IO.File]::ReadAllText($RawStdoutPath)
+        } else { '' }
+        $ChildStderr = if (Test-Path -LiteralPath $RawStderrPath) {
+            [IO.File]::ReadAllText($RawStderrPath)
+        } else { '' }
+        [IO.File]::WriteAllText($StdoutPath, (Protect-IP3DiagnosticText $ChildStdout),
+            [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($StderrPath, (Protect-IP3DiagnosticText $ChildStderr),
+            [Text.UTF8Encoding]::new($false))
+        if ($null -eq $Process.ExitCode) { throw '子进程退出码不可用。' }
+        return [int]$Process.ExitCode
+    }
+    finally {
+        Remove-Item -LiteralPath $RawStdoutPath, $RawStderrPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-MatrixCleanupReport {
     $projectResults = @()
     foreach ($project in $Projects) {
@@ -116,6 +157,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw '本地缺少 postgres:16-alpine；入口不会自动拉取镜像。' }
 
     $httpDir = Join-Path $ArtifactDirectory 'http'
+    $composeStdout = Join-Path $ArtifactDirectory 'ip3-compose-runner.stdout.log'
+    $composeStderr = Join-Path $ArtifactDirectory 'ip3-compose-runner.stderr.log'
     $postgresReport = Join-Path $ArtifactDirectory 'postgres.json'
     $restartReport = Join-Path $ArtifactDirectory 'restart.json'
     $summaryReport = Join-Path $ArtifactDirectory 'summary.json'
@@ -125,8 +168,12 @@ try {
         throw '无法读取矩阵源码提交 SHA；拒绝运行未绑定源码的矩阵。'
     }
     $MatrixStarted = $true
-    & (Join-Path $ProjectRoot 'scripts\run_ip3_compose.ps1') -ArtifactDirectory $httpDir
-    if ($LASTEXITCODE -ne 0) { throw "阶段失败，退出码 $LASTEXITCODE：scripts\run_ip3_compose.ps1" }
+    $composeExitCode = Invoke-IP3ComposeChild `
+        -ScriptPath (Join-Path $ProjectRoot 'scripts\run_ip3_compose.ps1') `
+        -ChildArtifactDirectory $httpDir -StdoutPath $composeStdout -StderrPath $composeStderr
+    if ($composeExitCode -ne 0) {
+        throw "阶段失败，退出码 $composeExitCode：scripts\run_ip3_compose.ps1；stdout=$composeStdout；stderr=$composeStderr"
+    }
     Invoke-Checked -File $Python -Arguments @('scripts\verify_ip3_postgres_service_outage.py', '--output', $postgresReport,
                                                 '--fixture', $env:IP3_RELIABILITY_FIXTURE_PATH)
     Invoke-Checked -File $Python -Arguments @('scripts\verify_ip3_process_restart.py', '--output', $restartReport)

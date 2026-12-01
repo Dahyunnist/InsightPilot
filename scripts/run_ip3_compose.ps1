@@ -26,10 +26,105 @@ function Invoke-HttpProbe {
         [Parameter(Mandatory = $true)][string]$ProbeScript,
         [Parameter(Mandatory = $true)][string]$ReportPath
     )
-    $probeArguments = @($ProbeScript, '--output', $ReportPath)
-    & $Python @probeArguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "IP-3 HTTP 验收失败（退出码 $LASTEXITCODE）。"
+    $StdoutPath = [IO.Path]::ChangeExtension($ReportPath, 'stdout.log')
+    $StderrPath = [IO.Path]::ChangeExtension($ReportPath, 'stderr.log')
+    $RawStdoutPath = $StdoutPath + '.raw'
+    $RawStderrPath = $StderrPath + '.raw'
+    if ([IO.Path]::IsPathRooted($ProbeScript)) {
+        $ProbeWorkingDirectory = Split-Path -Parent $ProbeScript
+    } else {
+        $ProbeWorkingDirectory = (Get-Location).Path
+    }
+    $ProbeArguments = '"' + $ProbeScript + '" --output "' + $ReportPath + '"'
+    try {
+        $ProbeProcess = Start-Process -FilePath $Python -ArgumentList $ProbeArguments `
+            -WorkingDirectory $ProbeWorkingDirectory -PassThru -Wait -WindowStyle Hidden `
+            -RedirectStandardOutput $RawStdoutPath -RedirectStandardError $RawStderrPath
+        $ProbeProcess.Refresh()
+        $ProbeExitCode = $ProbeProcess.ExitCode
+        if ($null -eq $ProbeExitCode) { throw 'HTTP 探针退出码不可用。' }
+        $ProbeStdout = if (Test-Path -LiteralPath $RawStdoutPath) {
+            [IO.File]::ReadAllText($RawStdoutPath)
+        } else { '' }
+        $ProbeStderr = if (Test-Path -LiteralPath $RawStderrPath) {
+            [IO.File]::ReadAllText($RawStderrPath)
+        } else { '' }
+        $ProbeStdout = $ProbeStdout -replace '(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+', '$1[REDACTED]'
+        $ProbeStderr = $ProbeStderr -replace '(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+', '$1[REDACTED]'
+        $ProbeStdout = $ProbeStdout -replace '(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^\s,;]+', '$1[REDACTED]'
+        $ProbeStderr = $ProbeStderr -replace '(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^\s,;]+', '$1[REDACTED]'
+        [IO.File]::WriteAllText($StdoutPath, $ProbeStdout, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($StderrPath, $ProbeStderr, [Text.UTF8Encoding]::new($false))
+        if ($ProbeExitCode -ne 0) {
+            throw "IP-3 HTTP 验收失败（exit code: $ProbeExitCode）；stdout=$StdoutPath；stderr=$StderrPath。"
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $RawStdoutPath, $RawStderrPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function ConvertTo-WindowsProcessArgument([string]$Value) {
+    $Builder = [Text.StringBuilder]::new()
+    [void]$Builder.Append('"')
+    $BackslashCount = 0
+    foreach ($Character in $Value.ToCharArray()) {
+        if ($Character -eq [char]92) {
+            $BackslashCount++
+            continue
+        }
+        if ($Character -eq [char]34) {
+            [void]$Builder.Append([string]::new([char]92, (2 * $BackslashCount) + 1))
+            [void]$Builder.Append([char]34)
+        } else {
+            if ($BackslashCount -gt 0) {
+                [void]$Builder.Append([string]::new([char]92, $BackslashCount))
+            }
+            [void]$Builder.Append($Character)
+        }
+        $BackslashCount = 0
+    }
+    if ($BackslashCount -gt 0) {
+        [void]$Builder.Append([string]::new([char]92, 2 * $BackslashCount))
+    }
+    [void]$Builder.Append('"')
+    return $Builder.ToString()
+}
+
+function Invoke-LoggedProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [Parameter(Mandatory = $true)][string]$WorkingDirectory,
+        [Parameter(Mandatory = $true)][string]$StdoutPath,
+        [Parameter(Mandatory = $true)][string]$StderrPath
+    )
+    $RawStdoutPath = $StdoutPath + '.raw'
+    $RawStderrPath = $StderrPath + '.raw'
+    try {
+        $ArgumentLine = (($Arguments | ForEach-Object { ConvertTo-WindowsProcessArgument ([string]$_) }) -join ' ')
+        $Process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentLine `
+            -WorkingDirectory $WorkingDirectory -PassThru -Wait -WindowStyle Hidden `
+            -RedirectStandardOutput $RawStdoutPath -RedirectStandardError $RawStderrPath
+        $Process.Refresh()
+        $ExitCode = $Process.ExitCode
+        if ($null -eq $ExitCode) { throw '子进程退出码不可用。' }
+        $Stdout = if (Test-Path -LiteralPath $RawStdoutPath) {
+            [IO.File]::ReadAllText($RawStdoutPath)
+        } else { '' }
+        $Stderr = if (Test-Path -LiteralPath $RawStderrPath) {
+            [IO.File]::ReadAllText($RawStderrPath)
+        } else { '' }
+        $Stdout = $Stdout -replace '(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+', '$1[REDACTED]'
+        $Stderr = $Stderr -replace '(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+', '$1[REDACTED]'
+        $Stdout = $Stdout -replace '(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^\s,;]+', '$1[REDACTED]'
+        $Stderr = $Stderr -replace '(?i)((?:api[_-]?key|token|secret|password)\s*[:=]\s*)[^\s,;]+', '$1[REDACTED]'
+        [IO.File]::WriteAllText($StdoutPath, $Stdout, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($StderrPath, $Stderr, [Text.UTF8Encoding]::new($false))
+        return [pscustomobject]@{ ExitCode = [int]$ExitCode; Stdout = $Stdout; Stderr = $Stderr }
+    }
+    finally {
+        Remove-Item -LiteralPath $RawStdoutPath, $RawStderrPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -73,9 +168,17 @@ try {
         $imagePaths = @('/app/scripts/ip3_probe_app.py', '/app/insightpilot/api.py',
             '/app/insightpilot/run_store.py', '/app/data/seed.py')
         $hashCode = 'import hashlib,json,pathlib,sys; print(json.dumps([{"path":p,"sha256":hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()} for p in sys.argv[1:]]))'
-        $imageHashOutput = @(& docker run --rm --pull=never --entrypoint python $Image -c $hashCode @imagePaths 2>&1)
-        if ($LASTEXITCODE -ne 0) { Stop-WithFallback '无法核验本地 IP-3 镜像源码。' }
-        $imageHashes = (($imageHashOutput -join [Environment]::NewLine) | ConvertFrom-Json)
+        Write-Output 'IP-3 阶段：检查本地应用镜像源码哈希。'
+        $ImageHashStdoutPath = Join-Path $ArtifactRoot 'ip3-image-source-check.stdout.log'
+        $ImageHashStderrPath = Join-Path $ArtifactRoot 'ip3-image-source-check.stderr.log'
+        $Docker = (Get-Command docker -ErrorAction Stop).Source
+        $ImageHash = Invoke-LoggedProcess -FilePath $Docker `
+            -Arguments (@('run', '--rm', '--pull=never', '--entrypoint', 'python', $Image, '-c', $hashCode) + $imagePaths) `
+            -WorkingDirectory $ProjectRoot -StdoutPath $ImageHashStdoutPath -StderrPath $ImageHashStderrPath
+        if ($ImageHash.ExitCode -ne 0) {
+            Stop-WithFallback "无法核验本地 IP-3 镜像源码；stdout=$ImageHashStdoutPath；stderr=$ImageHashStderrPath。"
+        }
+        $imageHashes = ($ImageHash.Stdout | ConvertFrom-Json)
         foreach ($imagePath in $imagePaths) {
             $relativePath = $imagePath -replace '^/app/', ''
             $hostPath = Join-Path $ProjectRoot ($relativePath -replace '/', '\\')
@@ -103,41 +206,25 @@ try {
     $SmokeReport = Join-Path $ArtifactRoot 'ip3-compose-http.json'
     Invoke-HttpProbe -Python $Python -ProbeScript 'scripts\probe_ip3_http.py' -ReportPath $SmokeReport
     $McpReport = Join-Path $ArtifactRoot 'ip3-mcp-cancellation.json'
-    $McpRawOut = Join-Path $ArtifactRoot 'ip3-mcp-cancellation.stdout.raw'
-    $McpRawErr = Join-Path $ArtifactRoot 'ip3-mcp-cancellation.stderr.raw'
+    $McpStdoutPath = Join-Path $ArtifactRoot 'ip3-mcp-cancellation.stdout.log'
+    $McpStderrPath = Join-Path $ArtifactRoot 'ip3-mcp-cancellation.stderr.log'
     $DockerPath = (Get-Command docker -ErrorAction Stop).Source
-    try {
-        $McpArguments = @('compose') + $ComposeEnvArgs + @('--project-name', $ComposeProject, '-f', $ComposeFile,
-            'exec', '-T', 'api-probe', 'python', 'scripts/probe_ip3_mcp_cancel.py')
-        $McpProcess = Start-Process -FilePath $DockerPath `
-            -ArgumentList $McpArguments `
-            -WorkingDirectory $ProjectRoot -PassThru -WindowStyle Hidden `
-            -RedirectStandardOutput $McpRawOut -RedirectStandardError $McpRawErr
-        $McpFinished = $McpProcess.WaitForExit(120000)
-        if (-not $McpFinished) {
-            try { $McpProcess.Kill(); $McpProcess.WaitForExit(5000) | Out-Null } catch { }
-        }
-        $McpExitCode = if ($McpFinished) { $McpProcess.ExitCode } else { 124 }
-        $McpStdout = if (Test-Path -LiteralPath $McpRawOut) { [IO.File]::ReadAllText($McpRawOut) } else { '' }
-        $McpStderr = if (Test-Path -LiteralPath $McpRawErr) { [IO.File]::ReadAllText($McpRawErr) } else { '' }
-        $McpOutputText = ($McpStdout + [Environment]::NewLine + $McpStderr) -replace '(?i)Bearer\s+[A-Za-z0-9._~+/-]+', 'Bearer [REDACTED]'
-        $McpOutputText | Set-Content -LiteralPath (Join-Path $ArtifactRoot 'ip3-mcp-cancellation.log') -Encoding UTF8
-        if (-not $McpFinished) {
-            throw 'IP-3 MCP cancellation smoke timed out after 120 seconds; Compose cleanup will run.'
-        }
-        if ($McpExitCode -ne 0) {
-            throw "IP-3 MCP cancellation smoke failed (exit code $McpExitCode); see ip3-mcp-cancellation.log."
-        }
-        $McpResult = $McpStdout | ConvertFrom-Json
-        if ($McpResult.status -ne 'passed' -or -not $McpResult.core_cancel_event_observed -or
-            -not $McpResult.worker_finished -or $McpResult.model_calls -ne 0) {
-            throw 'IP-3 MCP cancellation smoke returned an unexpected result.'
-        }
-        $McpResult | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $McpReport -Encoding UTF8
+    $McpArguments = @('compose') + $ComposeEnvArgs + @('--project-name', $ComposeProject, '-f', $ComposeFile,
+        'exec', '-T', 'api-probe', 'python', 'scripts/probe_ip3_mcp_cancel.py')
+    $McpRun = Invoke-LoggedProcess -FilePath $DockerPath -Arguments $McpArguments `
+        -WorkingDirectory $ProjectRoot -StdoutPath $McpStdoutPath -StderrPath $McpStderrPath
+    $McpOutputText = $McpRun.Stdout + [Environment]::NewLine + $McpRun.Stderr
+    [IO.File]::WriteAllText((Join-Path $ArtifactRoot 'ip3-mcp-cancellation.log'), $McpOutputText,
+        [Text.UTF8Encoding]::new($false))
+    if ($McpRun.ExitCode -ne 0) {
+        throw "IP-3 MCP cancellation smoke failed (exit code $($McpRun.ExitCode)); see ip3-mcp-cancellation.log."
     }
-    finally {
-        Remove-Item -LiteralPath $McpRawOut, $McpRawErr -Force -ErrorAction SilentlyContinue
+    $McpResult = $McpRun.Stdout | ConvertFrom-Json
+    if ($McpResult.status -ne 'passed' -or -not $McpResult.core_cancel_event_observed -or
+        -not $McpResult.worker_finished -or $McpResult.model_calls -ne 0) {
+        throw 'IP-3 MCP cancellation smoke returned an unexpected result.'
     }
+    $McpResult | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $McpReport -Encoding UTF8
 }
 catch {
     Write-Error -Message $_.Exception.Message -ErrorAction Continue
