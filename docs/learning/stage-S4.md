@@ -82,3 +82,11 @@ SQLite runner 的进度处理器预算为 250,000 VM 指令；PostgreSQL adapter
 ## 停止点
 
 S4 完成。原型阶段均有中文提交。后续阶段应另加真实脱敏评测语料、认证/审计设计和压力测试，不把当前小样本结果包装为生产保证。
+
+## 2026-12-01：S4 v2 合成候选冻结
+
+新增独立候选集 30 题：15 数值、8 歧义/相对日期、7 写入/PII/越权拒绝。22 道旧题保留原题面；新增 8 题仅作合成候选。冻结题面 SHA-256 为 `60705ee6186f594ca0bc8fc5645ab0961eed7d912417e5ead931cf005a58e6c0`；分类标签 SHA-256 为 `ad96d4674e1689129ec432df8bfb817852e6c7dd7b7db8815a726f6b15a6062d`。
+
+新增数值题的 gold 由只读 stdlib SQLite 查询独立计算，绑定 `insightpilot-enterprise-v1`、seed `20261020`、50,000 笔合成订单及数据库 fingerprint `c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92`。题面单独公开；labels 与 gold 留在 `.tmp/s4-v2-candidate/`，gold delta SHA-256 为 `432553de375dadbca8d6738adf7ab5b0fb44a6eaef70eefca23701b02adf70e5`。
+
+冻结状态是候选，不代表产品评测通过。当前环境缺 `sqlglot`，安全产品查询路径未运行；运行耗时、P95、VM 指令数及拦截率均未测，报告相应标为 blocked/null。不得把旧 22 题模型结果说成 30 题结果。定向隔离、哈希、类别数、ID 唯一、blind/gold 分离与敏感值检查由 `tests/test_s4_v2_candidate.py` 覆盖。
