@@ -239,3 +239,9 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 真实 Docker 合成宿主矩阵的脱敏摘要：`reports/ip3-reliability-host-public-summary-2026-11-30.json`。原始 summary、HTTP、PostgreSQL、restart 与 cleanup 产物保留在相邻本地工作区 `.tmp/ip3-cancel-retest-elevated-d85acd80051a4e93be474eb3e7aa46ae/`；摘要含各原始文件 SHA-256，可核对本机证据。矩阵状态 passed，取消阶段先观察 running replay 202，再接受取消 202，终态 HTTP 409 / cancelled；清理证明三个专用项目均为 0 容器、0 网络，未删卷。全程模型/API 外呼为 0。
 
 原始矩阵没有记录 `git_sha`，因此摘要把源码身份留为 null/blocked，不能据此宣称该报告绑定到本安全分支。当前发布线仅含 IP-3 manifest validator 与纯合成负例；本轮取消键修复尚未安全移植到这条旧基线。远端 branch 目标不存在，暂不创建/推送，等待把完整 IP-3 probe 支撑代码安全回移并绑定可复现证据。该矩阵为有限合成样本，不证明生产 SLA；IP-4 双后端模型评测仍未完成。
+
+## 2026-12-01 矩阵复跑尝试
+
+取消 replay 的 fail-closed gate 和“初始 202 不能当 replay”回归已在 `56ae041`；本轮 IP-3 取消/runner 定向测试通过。已拉取获批基础镜像：`python:3.12-slim` digest `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`，`postgres:16-alpine` digest `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`。
+
+矩阵在应用容器启动前失败：本地没有 `insightpilot-api-probe:latest`，入口要求只用现有应用镜像。本轮没有构建镜像或安装包。失败尝试的 cleanup 报告确认三个专用 Compose 项目均为 0 容器、0 网络；Docker 原有 9 个活动容器未触碰，未删卷。因此没有新的宿主取消验收结果。完整复跑门槛：在允许准备应用镜像依赖后构建镜像，再重跑同一矩阵。
