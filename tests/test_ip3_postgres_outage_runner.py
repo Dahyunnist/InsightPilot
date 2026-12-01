@@ -7,7 +7,11 @@ from unittest.mock import patch
 from pathlib import Path
 
 from data.ip3_reliability_fixture import DATA_FINGERPRINT, DATA_VERSION, create_fixture
-from scripts.verify_ip3_postgres_service_outage import _read_fixture_identity, _wait_api
+from scripts.verify_ip3_postgres_service_outage import (
+    _decode_api_response,
+    _read_fixture_identity,
+    _wait_api,
+)
 
 
 class IP3PostgresOutageRunnerTests(unittest.TestCase):
@@ -46,6 +50,18 @@ class IP3PostgresOutageRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, "JSONDecodeError") as raised:
                 _wait_api(timeout=0.5)
         self.assertNotIn("private response body", str(raised.exception))
+
+    def test_invalid_api_response_is_redacted_and_keeps_only_protocol_metadata(self):
+        body, headers = _decode_api_response(b"private response body", {"Content-Type": "text/plain"})
+        self.assertEqual(body, {})
+        self.assertEqual(headers["api-protocol-error"], "invalid_json")
+        self.assertEqual(headers["api-response-bytes"], str(len(b"private response body")))
+        self.assertNotIn("private response body", str(headers))
+
+    def test_json_array_is_rejected_as_non_object_response(self):
+        body, headers = _decode_api_response(b"[]", {"Content-Type": "application/json"})
+        self.assertEqual(body, {})
+        self.assertEqual(headers["api-protocol-error"], "json_not_object")
 
 
 if __name__ == "__main__":

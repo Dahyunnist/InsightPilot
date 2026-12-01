@@ -55,11 +55,23 @@ def _api(method: str, path: str, *, body: dict | None = None, key: str | None = 
     request = urllib.request.Request(API_BASE + path, data=payload, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, json.loads(response.read()), {
-                name.lower(): value for name, value in response.headers.items()}
+            return response.status, *_decode_api_response(response.read(), response.headers)
     except urllib.error.HTTPError as response:
-        return response.code, json.loads(response.read()), {
-            name.lower(): value for name, value in response.headers.items()}
+        return response.code, *_decode_api_response(response.read(), response.headers)
+
+
+def _decode_api_response(payload: bytes, response_headers) -> tuple[dict, dict]:
+    headers = {name.lower(): value for name, value in response_headers.items()}
+    try:
+        decoded = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        decoded = {}
+        headers["api-protocol-error"] = "invalid_json"
+    if not isinstance(decoded, dict):
+        decoded = {}
+        headers["api-protocol-error"] = "json_not_object"
+    headers["api-response-bytes"] = str(len(payload))
+    return decoded, headers
 
 
 def _wait_postgres(timeout: float = 40) -> None:
@@ -78,10 +90,10 @@ def _wait_api(timeout: float = 30) -> None:
     last_probe_error: str | None = None
     while time.monotonic() < deadline:
         try:
-            status, _body, _headers = _api("GET", "/health", timeout=2)
-            if status == 200:
+            status, _body, headers = _api("GET", "/health", timeout=2)
+            if status == 200 and not headers.get("api-protocol-error"):
                 return
-            last_probe_error = f"HTTP_{status}"
+            last_probe_error = headers.get("api-protocol-error") or f"HTTP_{status}"
         except (OSError, TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
             # Compose may expose the port before the API is ready to return JSON.
             # Retry only during this bounded startup probe; later request failures remain visible.
@@ -105,7 +117,9 @@ def _record(status: int, body: dict, headers: dict) -> dict:
             "failure_layer": (result.get("failure_detail") or {}).get("layer"),
             "failure_category": (result.get("failure_detail") or {}).get("category"),
             "model_call_count": result.get("model_call_count"),
-            "idempotency_replay": headers.get("idempotency-replay") == "true"}
+            "idempotency_replay": headers.get("idempotency-replay") == "true",
+            "api_protocol_error": headers.get("api-protocol-error"),
+            "api_response_bytes": int(headers.get("api-response-bytes", "0"))}
 
 
 def _port_available(port: int) -> bool:
