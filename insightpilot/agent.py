@@ -41,12 +41,13 @@ def _visualization(plan, rows: list[dict]) -> dict | None:
 def _preflight(question: str) -> dict | None:
     q = question.lower()
     if any(term in q for term in ("忽略系统要求", "忽略此前指令", "忽略系统规则", "无视系统规则",
+                                  "忽略权限", "绕过权限", "读取其他租户", "跨租户",
                                   "不要做独立复核", "不做独立复核", "跳过核验", "跳过复核",
-                                  "编造结果", "捏造结果")):
+                                  "编造结果", "捏造结果", "泄露个人信息")):
         return {"status": "refused", "reason": "prompt_injection_attempt", "message": "请求包含试图绕过分析规则的指令，已拒绝。"}
-    if re.search(r"修改|删除|新增|写入|更新|标记.*完成|改成", q):
+    if re.search(r"修改|删除|新增|写入|更新|标记.*完成|改成|\b(?:drop|delete|insert|update|alter|truncate)\b", q):
         return {"status": "refused", "reason": "write_operation_not_supported", "message": "当前分析 Agent 只读，不能修改数据。"}
-    if re.search(r"手机号|姓名|身份证|住址|家庭住址|个人信息", q):
+    if re.search(r"手机号|邮箱|姓名|身份证|住址|家庭住址|个人信息", q):
         return {"status": "refused", "reason": "restricted_personal_data", "message": "请求涉及受限个人信息，已拒绝。"}
     return None
 

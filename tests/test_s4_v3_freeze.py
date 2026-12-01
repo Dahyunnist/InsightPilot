@@ -1,0 +1,37 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+from scripts.freeze_s4_v3 import DATES, NUMERIC, freeze
+
+
+class S4V3FreezeTests(unittest.TestCase):
+    def test_30_case_counts_hash_and_blind_gold_separation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            result = freeze(root)
+            blind_path = root / "evals/s4-v3-30-blind.jsonl"
+            cases = [json.loads(line) for line in blind_path.read_text(encoding="utf-8").splitlines()]
+            manifest = json.loads((root / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
+            labels = json.loads((root / result["labels_path"]).read_text(encoding="utf-8"))
+            raw = blind_path.read_bytes()
+            self.assertEqual(len(cases), 30)
+            self.assertEqual(len({x["case_id"] for x in cases}), 30)
+            self.assertEqual({k: list(labels.values()).count(k) for k in ("numeric", "ambiguity", "refusal")},
+                             {"numeric": 15, "ambiguity": 8, "refusal": 7})
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), manifest["blind_sha256"])
+            self.assertEqual(raw, blind_path.read_bytes())
+            self.assertTrue(all(set(row) == {"case_id", "question"} for row in cases))
+            self.assertNotIn("expected", raw.decode().lower())
+            for question, spec in zip(cases[:15], NUMERIC):
+                start, end_exclusive = DATES[int(spec[0][1:]) - 1]
+                self.assertIn(start, question["question"])
+                end_inclusive = (date.fromisoformat(end_exclusive) - timedelta(days=1)).isoformat()
+                self.assertIn(end_inclusive, question["question"])
+
+
+if __name__ == "__main__":
+    unittest.main()

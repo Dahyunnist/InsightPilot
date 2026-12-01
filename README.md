@@ -34,7 +34,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m insightpilot.cli "2026-10-05 到 2026-10-11 各品类批准退款金额贡献度是多少？"
 ```
 
-回答带指标公式、日期区间、数据版本、参数化 SQL、结果行和独立汇总复核。所有 SQL 来自本地模板；模型只抽取结构化计划。SQLGlot AST 白名单、SQLite authorizer、只读 URI、`query_only`、2 秒执行上限、250,000 条 SQLite 虚拟机指令预算与 100 行上限共同约束查询。
+回答带指标公式、日期区间、数据版本、参数化 SQL、结果行和独立汇总复核。所有 SQL 来自本地模板；模型只抽取结构化计划。SQLGlot AST 白名单、SQLite authorizer、只读 URI、`query_only`、2 秒执行上限、250,000 条 SQLite 虚拟机指令预算与 100 行上限共同约束查询。兼容历史多域数据和小型 S7 夹具时保留 20 倍扫描额度；新的 50,000 单 S4 v3 基准严格使用 250,000 步。
 
 当前会澄清相对日期、模糊退款率和多指标问题；会拒绝写请求与个人信息请求。固定数据只有 30 单和 32 条退款，不能代表真实企业数据。扫描预算按 SQLite 虚拟机指令计，不是物理磁盘字节数。
 
@@ -73,6 +73,8 @@ IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数�
 新增 `region`、`month_utc` 分组和带权多触点活动归因；组级复核用单独查询路径逐组核对。回答还带确定性 `visualization` 规范，可由 API/MCP 客户端渲染为月趋势线或分类柱图。
 
 历史 `evals/enterprise-blind-v1.jsonl` 只有 3 道题，结果保留供审计，不作为泛化证据。S10 新增 11 道未运行过模型的 `enterprise-blind-v2`，gold 由独立 Python 逻辑生成，题集 manifest 记录哈希和精确题泄漏检查。评测报告与边界见 [S10 学习记录](docs/learning/stage-S10.md)。
+
+2026-12 新增 S4 v3 本地确定性回归：冻结 30 道合成题（15 道数值、8 道澄清、7 道拒答），数值题用独立只读 SQL oracle；50,000 单样本上当前结果 30/30，数值口径 15/15。最新本机运行 P95 为 17.71 ms、单题最高 171,000 VM 步；硬上限 250,000 步、超时 2 秒。结果是 RulePlanner 与 SQLite 的合成基准，不是模型准确率、盲测或生产性能。题目与哈希见 [S4 v3 manifest](evals/s4-v3-30-manifest.json)，逐题结果见 [S4 v3 报告](docs/learning/s4-v3-rule-report-2026-12-01.json)。
 
 S11 对 v2 每题运行三轮真实模型评测；原始 21/33 结果、逐题波动、bootstrap 区间、token 与延迟分布见 [重复评测报告](reports/enterprise-v2/evaluation.md)。事后审计发现三道题的日期早于指标生效日，原始 gold/分数保留并明确标为无效口径样本；v2 不再作盲 holdout。
 

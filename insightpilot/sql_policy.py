@@ -9,7 +9,7 @@ from sqlglot import exp
 ALLOWED_TABLES = {"orders", "refunds", "products", "campaign_attributions", "campaigns",
                   "refund_reversals", "campaign_spend_events", "data_meta",
                   "inventory_daily_snapshots", "inventory_cogs_events"}
-ALLOWED_CTES = {"eligible_orders", "approved_refunds", "base", "periods", "attributed_refunds",
+ALLOWED_CTES = {"eligible_orders", "approved_refunds", "refunds_by_order", "base", "periods", "attributed_refunds",
                 "campaign_totals", "grouped", "refund_by_order", "valid_refunds",
                 "refund_reversals_by_refund", "net_refunds", "touch_revenue", "spend_ranked",
                 "valid_spend", "spend_totals", "campaign_keys", "combined", "daily_inventory",

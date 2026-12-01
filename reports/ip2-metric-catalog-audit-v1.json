@@ -2,7 +2,7 @@
   "report_version": 1,
   "status": "passed",
   "catalog_version": "insightpilot-semantic-catalog-v3",
-  "catalog_sha256": "ca43d03244ed025771ec0c52bbc9249bdbb187143e566733b81a4dba83ba9924",
+  "catalog_sha256": "6836c3dbabd674287a732eb243456aee121005c60e71ab67eed4b933c8662c56",
   "known_data_versions": [
     "insightpilot-enterprise-v1",
     "insightpilot-inventory-v1",
@@ -179,7 +179,6 @@
         "refunds.status",
         "refunds.refunded_at",
         "refunds.recorded_at",
-        "data_meta.snapshot_at",
         "campaign_attributions.weight",
         "campaigns.campaign_name"
       ],

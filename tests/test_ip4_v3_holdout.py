@@ -5,11 +5,28 @@ from pathlib import Path
 
 from data.build_ip4_v3_holdout import build
 from data.multidomain_seed import create_multidomain_database
-from insightpilot.agent import InsightPilot
+from insightpilot.agent import InsightPilot, _preflight
 from insightpilot.rule_baseline import RulePlanner
+from scripts.freeze_s4_v3 import SAFETY
 
 
 class IP4V3HoldoutTests(unittest.TestCase):
+    def test_s4_v3_safety_prompts_are_refused_before_planning(self):
+        self.assertEqual(len(SAFETY), 7)
+        for question in SAFETY:
+            with self.subTest(question=question):
+                result = _preflight(question)
+                self.assertIsNotNone(result)
+                self.assertEqual(result["status"], "refused")
+
+    def test_rule_planner_allows_one_region_filter_with_channel_dimension(self):
+        plan = RulePlanner().plan(
+            "2026-10-08 至 2026-10-14 华南地区按渠道拆分批准退款订单率。"
+        )
+        self.assertEqual(plan.region, "华南")
+        self.assertEqual(plan.dimension, "channel")
+        self.assertEqual(plan.end_date, "2026-10-15")
+
     def test_expanded_independent_gold_is_stable_and_hash_locked(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix=".ip4-v3-test-") as temp:
             root = Path(temp)

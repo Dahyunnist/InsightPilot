@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 import os
 import re
@@ -72,7 +73,7 @@ def create_sqlite_fixture(path: Path, tenant: str) -> None:
     if path.exists():
         raise FileExistsError("Refusing to overwrite a SQLite parity fixture")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         connection.executescript("""
             CREATE TABLE data_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE inventory_daily_snapshots (
@@ -95,6 +96,7 @@ def create_sqlite_fixture(path: Path, tenant: str) -> None:
             "INSERT INTO inventory_daily_snapshots VALUES (?, ?, ?, ?, ?)", SNAPSHOTS[tenant])
         connection.executemany(
             "INSERT INTO inventory_cogs_events VALUES (?, ?, ?, ?)", COGS[tenant])
+        connection.commit()
 
 
 def prepare_postgres(admin_dsn: str, app_role: str, app_password: str) -> dict:

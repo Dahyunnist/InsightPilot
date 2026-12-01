@@ -142,12 +142,13 @@ ORDER BY g.group_value LIMIT 100"""
         if plan.region:
             filters.append("o.region = ?")
             params.append(plan.region)
-        sql = f"""WITH eligible_orders AS (
+        sql = f"""WITH eligible_orders AS MATERIALIZED (
     SELECT o.order_id
     FROM orders o WHERE {' AND '.join(filters)}
 ), approved_refunds AS (
-    SELECT order_id, SUM(amount_cents) AS refund_cents
-    FROM refunds WHERE status='approved' GROUP BY order_id
+    SELECT r.order_id, SUM(r.amount_cents) AS refund_cents
+    FROM eligible_orders e CROSS JOIN refunds r ON r.order_id=e.order_id
+    WHERE r.status='approved' GROUP BY r.order_id
 ), base AS (
     SELECT e.order_id, COALESCE(r.refund_cents,0) AS refund_cents
     FROM eligible_orders e LEFT JOIN approved_refunds r ON r.order_id=e.order_id
@@ -283,10 +284,10 @@ GROUP BY b.group_value ORDER BY b.group_value LIMIT 100"""
     FROM orders o{join_product}
     WHERE {filter_sql}
 ), approved_refunds AS (
-    SELECT order_id, SUM(amount_cents) AS refund_cents
-    FROM refunds
-    WHERE status = 'approved'
-    GROUP BY order_id
+    SELECT r.order_id, SUM(r.amount_cents) AS refund_cents
+    FROM eligible_orders e CROSS JOIN refunds r ON r.order_id = e.order_id
+    WHERE r.status = 'approved'
+    GROUP BY r.order_id
 ), base AS (
     SELECT b.order_id, b.paid_amount_cents, b.group_value
     FROM eligible_orders b

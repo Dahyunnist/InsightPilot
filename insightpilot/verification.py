@@ -24,13 +24,18 @@ def _order_filters(plan: QueryPlan, alias: str = "o") -> tuple[str, list[str]]:
 def compile_verification_query(plan: QueryPlan) -> CompiledQuery:
     if plan.metric_id == "approved_refund_campaign_attribution":
         where, params = _order_filters(plan)
-        sql = f"""WITH grouped AS (
+        sql = f"""WITH eligible_orders AS (
+ SELECT o.order_id FROM orders o WHERE {where}
+), refunds_by_order AS (
+ SELECT r.order_id,SUM(r.amount_cents) AS refund_cents
+ FROM eligible_orders e CROSS JOIN refunds r ON r.order_id=e.order_id
+ WHERE r.status='approved' GROUP BY r.order_id
+), grouped AS (
  SELECT COALESCE(c.campaign_name,'未归因') AS group_value,
-        SUM(COALESCE(r.amount_cents,0)*CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS numerator_cents
- FROM orders o LEFT JOIN refunds r ON r.order_id=o.order_id AND r.status='approved'
+        SUM(COALESCE(r.refund_cents,0)*CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS numerator_cents
+ FROM eligible_orders o LEFT JOIN refunds_by_order r ON r.order_id=o.order_id
  LEFT JOIN campaign_attributions a ON a.order_id=o.order_id
  LEFT JOIN campaigns c ON c.campaign_id=a.campaign_id
- WHERE {where}
  GROUP BY COALESCE(c.campaign_name,'未归因')
 )
 SELECT group_value,numerator_cents,SUM(numerator_cents) OVER () AS denominator_cents
@@ -56,8 +61,13 @@ FROM grouped ORDER BY group_value LIMIT 100"""
             value_expr = "1.0*SUM(CASE WHEN r.order_id IS NULL THEN 0 ELSE 1 END)/NULLIF(COUNT(*),0)"
         else:
             value_expr = "SUM(COALESCE(r.refund_cents,0))*1.0/NULLIF(SUM(o.paid_amount_cents),0)"
-        sql = f"""WITH refund_by_order AS (
- SELECT order_id,SUM(amount_cents) AS refund_cents FROM refunds WHERE status='approved' GROUP BY order_id
+        sql = f"""WITH eligible_orders AS (
+ SELECT o.order_id,o.paid_amount_cents,o.region,o.channel,o.ordered_at,o.product_id
+ FROM orders o WHERE {where}
+), refund_by_order AS (
+ SELECT r.order_id,SUM(r.amount_cents) AS refund_cents
+ FROM eligible_orders e CROSS JOIN refunds r ON r.order_id=e.order_id
+ WHERE r.status='approved' GROUP BY r.order_id
 )
 SELECT {expression} AS group_value,
        COUNT(*) AS paid_orders,
@@ -68,9 +78,8 @@ SELECT {expression} AS group_value,
        SUM(o.paid_amount_cents) AS denominator_cents,
        {value_expr} AS value,
        SUM(COALESCE(r.refund_cents,0)) AS amount_cents
-FROM orders o{join_product}
+FROM eligible_orders o{join_product}
 LEFT JOIN refund_by_order r ON r.order_id=o.order_id
-WHERE {where}
 GROUP BY {expression} ORDER BY group_value LIMIT 100"""
         return CompiledQuery(sql, tuple(params))
     if plan.metric_id == "approved_refund_event_amount" and plan.dimension == "refund_day_utc":
@@ -108,6 +117,28 @@ FROM periods p LIMIT 100"""
         # The ratio repeats both scalar subqueries.
         if plan.region:
             params.extend([plan.region, plan.region])
+        return CompiledQuery(sql, tuple(params))
+
+    if plan.metric_id in ("approved_refund_order_rate", "approved_refund_amount_rate"):
+        where, params = _order_filters(plan)
+        if plan.metric_id == "approved_refund_order_rate":
+            aggregates = "COUNT(r.order_id) AS numerator, COUNT(*) AS denominator"
+            ratio = "1.0 * COUNT(r.order_id) / NULLIF(COUNT(*), 0)"
+        else:
+            aggregates = ("SUM(COALESCE(r.refund_cents, 0)) AS numerator_cents, "
+                          "SUM(e.paid_amount_cents) AS denominator_cents")
+            ratio = ("1.0 * SUM(COALESCE(r.refund_cents, 0)) / "
+                     "NULLIF(SUM(e.paid_amount_cents), 0)")
+        sql = f"""WITH eligible_orders AS (
+ SELECT o.order_id,o.paid_amount_cents FROM orders o WHERE {where}
+), approved_refunds AS (
+ SELECT r.order_id,SUM(r.amount_cents) AS refund_cents
+ FROM refunds r JOIN eligible_orders e ON e.order_id=r.order_id
+ WHERE r.status='approved' GROUP BY r.order_id
+)
+SELECT {aggregates}, {ratio} AS value
+FROM eligible_orders e LEFT JOIN approved_refunds r ON r.order_id=e.order_id
+LIMIT 1"""
         return CompiledQuery(sql, tuple(params))
 
     if plan.metric_id == "approved_refund_event_amount":

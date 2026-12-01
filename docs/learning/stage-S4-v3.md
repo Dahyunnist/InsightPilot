@@ -1,0 +1,48 @@
+# S4 v3：50,000 单规则基准与业务边界
+
+## 目标
+
+用冻结的合成订单数据验证数值查询、澄清和拒答路径。该轮验证 RulePlanner、模板 SQL、SQLite 执行限制和独立只读 SQL oracle；不调用语言模型。
+
+## 数据与流程
+
+`scripts/freeze_s4_v3.py` 生成 50,000 单企业合成库，并冻结题目、manifest 与哈希。`scripts/evaluate_s4_v3_product.py` 逐题调用产品的规则规划、Agent、查询执行及结果验证；数值题再由独立 SQL oracle 从基础表复算。题目包括 15 道数值、8 道需澄清和 7 道应拒答。
+
+## 结果
+
+- 30/30 状态符合预期；数值题 oracle 15/15。
+- 本机 P95 17.71 ms，单题最高 171,000 VM 步。
+- 查询硬限制为 2 秒、250,000 VM 步、最多 100 行。
+- 数据库 SHA-256：`f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262`。
+- Blind 题目 SHA-256：`cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27`。
+- Gold SHA-256：`e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad`。
+- 完整逐题数据见 [`s4-v3-rule-report-2026-12-01.json`](s4-v3-rule-report-2026-12-01.json)。
+
+结果边界：这不是盲测、模型准确率或生产性能。Gold 在本地评分；数据和问题均为合成。SQLite 进度处理器按 1,000 步间隔采样，报告中的 VM 步数为区间下界。
+
+## 复现
+
+```powershell
+$env:LLM_API_KEY='test-only'
+$env:LLM_BASE_URL='http://127.0.0.1'
+$env:LLM_MODEL='test-only'
+python scripts/freeze_s4_v3.py
+python scripts/evaluate_s4_v3_product.py --output docs/learning/s4-v3-rule-report-2026-12-01.json
+python -m pytest tests/test_s4_v3_freeze.py tests/test_ip4_v3_holdout.py tests/test_query_engine_contract.py tests/test_ip1_sqlite_postgres_parity.py -q
+```
+
+环境变量只为禁用外部模型的本地测试提供占位配置；该评测没有模型请求。完整回归在 Windows Python 3.14 环境仍受 `test_ip3_mcp_cancellation.py` 异步事件等待阻塞；`test_s7_enterprise_dataset.py::S7EnterpriseDatasetTests::test_concurrency_limit_and_live_cancel_survive_request_boundary` 单测也因 2 秒内 planner 未进入而失败。不能将定向测试替代全套回归。
+
+## 设计取舍与失败路径
+
+聚合退款查询限定到符合订单范围的数据，避免对 50,000 单全表重复扫描；索引支持订单状态、时间和退款关联。新的 S4 v3 数据严格使用 250,000 VM 步。历史多域数据和小型 S7 夹具保留旧的 20 倍额度，避免本轮改动破坏既有契约；该例外不适用于 S4 v3。
+
+超出 VM 步数或执行超时会失败关闭；不支持或含歧义的请求进入澄清/拒答路径，不发 SQL。S7 并发取消回归仍失败，需在可稳定运行异步事件循环的环境修复后复测。
+
+## 亲手实验与面试问答
+
+1. 运行冻结与评测脚本，核对三项哈希及 30/30 结果。
+2. 修改临时题目的截止日期或允许指标，观察冻结哈希检查如何拒绝变化。
+3. 解释独立 SQL oracle 为什么比 Agent 自己复核自己的结果更可信。
+
+追问：为什么 VM 步数是区间下界？为什么规则基准不能声称模型效果？历史数据的兼容额度为何不影响新基准？答案分别是采样粒度、评测对象与数据版本分界；复现时应结合代码和报告说明。

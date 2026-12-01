@@ -15,7 +15,12 @@ from insightpilot.agent import build_core
 from insightpilot.config import Settings
 from insightpilot.planner import QueryPlan
 from insightpilot.query_engine import QueryEngine, SQLiteQueryEngine
-from insightpilot.runner import QueryCancelledError, QueryExecutionError
+from insightpilot.runner import (
+    MAX_VM_STEPS,
+    PROGRESS_OP_INTERVAL,
+    QueryCancelledError,
+    QueryExecutionError,
+)
 from insightpilot.sql import CompiledQuery, compile_query
 
 
@@ -48,6 +53,9 @@ class QueryEngineContractTests(unittest.TestCase):
         self.assertEqual(version, "insightpilot-s0-v1")
         self.assertEqual(len(rows), 1)
         self.assertLessEqual(len(rows), 100)
+        self.assertGreaterEqual(self.engine.last_vm_instructions, 0)
+        self.assertEqual(self.engine.last_vm_instructions % PROGRESS_OP_INTERVAL, 0)
+        self.assertLessEqual(self.engine.last_vm_instructions, MAX_VM_STEPS)
 
     def test_sqlite_adapter_enforces_readonly_allowlist_and_tenant_boundary(self):
         denied_queries = (
