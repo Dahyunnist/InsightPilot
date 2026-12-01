@@ -245,3 +245,11 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 取消 replay 的 fail-closed gate 和“初始 202 不能当 replay”回归已在 `56ae041`；本轮 IP-3 取消/runner 定向测试通过。已拉取获批基础镜像：`python:3.12-slim` digest `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`，`postgres:16-alpine` digest `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`。
 
 矩阵在应用容器启动前失败：本地没有 `insightpilot-api-probe:latest`，入口要求只用现有应用镜像。本轮没有构建镜像或安装包。失败尝试的 cleanup 报告确认三个专用 Compose 项目均为 0 容器、0 网络；Docker 原有 9 个活动容器未触碰，未删卷。因此没有新的宿主取消验收结果。完整复跑门槛：在允许准备应用镜像依赖后构建镜像，再重跑同一矩阵。
+
+## 2026-12-01 IP-3 完整宿主矩阵复验
+
+修复 PowerShell 5.1 子进程诊断丢失：`Invoke-LoggedProcess` 用隐藏窗口启动进程，等待完成并读取 stdout/stderr 文件；输出先脱敏再归档，失败按真实退出码 fail closed。HTTP probe 与矩阵子进程统一该捕获方式。新增多行 traceback、合成凭据脱敏和非零退出码回归。
+
+矩阵绑定源码提交 `77d570c5f379fc67dbba6abf09225cc370fd836a`，状态 `passed`，`synthetic_only=true`，`model_calls=0`。幂等首发/重放均 200 且 run_id 相同；取消重放先观测 202，取消请求 202，最终状态为 cancelled；并发 1/5/20 分别为 1/0/0、5/0/0、8/12/0 个 200/429/503；PostgreSQL outage/recovery 为 502/200；重启后状态为 interrupted。清理报告确认三个专用 Compose 项目容器和网络均为 0，未删卷。摘要与清理证明：`reports/ip3-reliability-host-public-summary-2026-12-01.json`、`reports/ip3-reliability-host-cleanup-2026-12-01.json`；完整临时证据保留在本地 `.tmp/`，不纳入提交。
+
+离线定向测试 `tests/test_ip3_compose_runner.py tests/test_ip3_reliability_runner.py tests/test_ip3_http_probe.py tests/test_ip3_reliability_matrix.py`：`22 passed`。该矩阵是固定 planner/合成数据的本地 Docker 宿主验证，不证明生产 SLA，也不代表 IP-4 双后端模型评测完成。远端安全分支复核受 Windows OpenSSH `NtCreateDirectoryObject ... 0xC0000022` 阻断；本轮不推送。
