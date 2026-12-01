@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "docker-compose.ip3-restart.yml"
 PROJECT = "insightpilot-ip3-restart"
-BASE = "http://127.0.0.1:58081"
+BASE = os.environ.get("IP3_RESTART_API_BASE", "http://127.0.0.1:58081")
 TOKEN = "ip3-compose-synthetic-token"
 QUESTION = "2026-10-01 至 2026-10-07 批准退款订单率是多少？"
 IDEMPOTENCY_KEY = "ip3-process-restart-case"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import argparse
+import os
 import time
 import uuid
 import urllib.error
@@ -12,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 
-BASE = "http://127.0.0.1:58080"
+BASE = os.environ.get("IP3_HTTP_BASE", "http://127.0.0.1:58080")
 TOKEN = "ip3-compose-synthetic-token"
 
 

@@ -147,7 +147,7 @@ ORDER BY g.group_value LIMIT 100"""
     FROM orders o WHERE {' AND '.join(filters)}
 ), approved_refunds AS (
     SELECT r.order_id, SUM(r.amount_cents) AS refund_cents
-    FROM eligible_orders e CROSS JOIN refunds r ON r.order_id=e.order_id
+    FROM eligible_orders e JOIN refunds r ON r.order_id=e.order_id
     WHERE r.status='approved' GROUP BY r.order_id
 ), base AS (
     SELECT e.order_id, COALESCE(r.refund_cents,0) AS refund_cents
@@ -285,7 +285,7 @@ GROUP BY b.group_value ORDER BY b.group_value LIMIT 100"""
     WHERE {filter_sql}
 ), approved_refunds AS (
     SELECT r.order_id, SUM(r.amount_cents) AS refund_cents
-    FROM eligible_orders e CROSS JOIN refunds r ON r.order_id = e.order_id
+    FROM eligible_orders e JOIN refunds r ON r.order_id = e.order_id
     WHERE r.status = 'approved'
     GROUP BY r.order_id
 ), base AS (

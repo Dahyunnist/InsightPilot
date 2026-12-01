@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -23,7 +24,9 @@ from data.ip3_reliability_fixture import create_fixture
 COMPOSE = ROOT / "docker-compose.ip3-db-outage.yml"
 PROJECT = "insightpilot-ip3-db-outage"
 COMPOSE_ENV_FILE: Path | None = None
-API_BASE = "http://127.0.0.1:58082"
+API_BASE = os.environ.get("IP3_DB_OUTAGE_API_BASE", "http://127.0.0.1:58082")
+DB_PORT = int(os.environ.get("IP3_DB_OUTAGE_DB_PORT", "55436"))
+API_PORT = int(os.environ.get("IP3_DB_OUTAGE_API_PORT", "58082"))
 ADMIN_PASSWORD = "ip3-db-outage-test-only"
 APP_ROLE = "insightpilot_ip3_app"
 APP_PASSWORD = "ip3-app-test-only"
@@ -134,10 +137,10 @@ def _port_available(port: int) -> bool:
 def _wait_ports_available(timeout: float = 10) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if _port_available(55436) and _port_available(58082):
+        if _port_available(DB_PORT) and _port_available(API_PORT):
             return
         time.sleep(0.25)
-    raise RuntimeError("ports 55436 or 58082 remained unavailable after waiting")
+    raise RuntimeError("configured PostgreSQL or API port remained unavailable after waiting")
 
 
 def _assert_project_empty() -> None:
@@ -146,6 +149,17 @@ def _assert_project_empty() -> None:
         raise RuntimeError("cannot inspect the dedicated PostgreSQL test project")
     if existing.stdout.strip():
         raise RuntimeError("dedicated PostgreSQL test project is not empty; refusing to touch it")
+
+
+def _api_log_error_classes() -> list[str]:
+    result = compose("logs", "--no-color", "--tail", "100", "api", check=False, timeout=10)
+    classes = []
+    for line in result.stdout.splitlines():
+        payload = line.split("|", 1)[-1].strip()
+        match = re.match(r"(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*):", payload)
+        if match and match.group(1).endswith(("Error", "Exception", "Failure", "Privilege", "Violation")):
+            classes.append(match.group(1))
+    return list(dict.fromkeys(classes))
 
 
 def _read_fixture_identity(fixture_path: Path) -> tuple[str | None, str | None]:
@@ -208,28 +222,42 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
               "steps": {}, "compose_cleanup": True}
     started = time.perf_counter()
     compose_started = False
+    current_step = "start_postgres"
     try:
         compose_started = True
         compose("up", "-d", "postgres")
+        current_step = "wait_postgres"
         _wait_postgres()
+        current_step = "prepare_postgres"
         _prepare_postgres_in_image()
+        current_step = "start_api"
         compose("up", "-d", "api")
+        current_step = "wait_api"
         _wait_api()
 
+        current_step = "connection_termination_and_recovery"
         status, connection_probe, _headers = _api(
             "POST", "/probe/terminate-pool-session", body={})
         report["steps"]["connection_termination_and_recovery"] = {
             "http_status": status,
             "status": connection_probe.get("status"),
+            "error_class": connection_probe.get("error_class"),
+            "failure_code": connection_probe.get("failure_code"),
+            "sqlstate": connection_probe.get("sqlstate"),
             "backend_terminated": connection_probe.get("backend_terminated"),
             "disconnect_error_class": connection_probe.get("disconnect_error_class"),
             "recovery_query_completed": connection_probe.get("recovery_query_completed"),
+            "recovery_backend": connection_probe.get("recovery_backend"),
+            "recovery_attempts": connection_probe.get("recovery_attempts"),
+            "last_recovery_error_class": connection_probe.get("last_recovery_error_class"),
+            "last_recovery_failure_code": connection_probe.get("last_recovery_failure_code"),
         }
         if not (status == 200 and connection_probe.get("status") == "passed" and
                 connection_probe.get("backend_terminated") is True and
                 connection_probe.get("recovery_query_completed") is True):
             raise RuntimeError("pooled PostgreSQL connection termination/recovery failed")
 
+        current_step = "baseline"
         status, baseline, headers = _api("POST", "/analysis", body={"question": QUESTION}, key="baseline")
         calls_after_baseline = _planner_call_count()
         report["steps"]["baseline"] = {**_record(status, baseline, headers),
@@ -237,6 +265,7 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
         if status != 200 or baseline.get("status") != "answered" or calls_after_baseline != 1:
             raise RuntimeError("baseline API query did not pass with one fixed planner invocation")
 
+        current_step = "database_unavailable"
         compose("stop", "postgres")
         status, health, _headers = _api("GET", "/health")
         report["steps"]["api_liveness_during_db_outage"] = {"http_status": status,
@@ -264,6 +293,7 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
                 saved_result.get("model_call_count") == 0 and planning_not_reached):
             raise RuntimeError("database outage did not stop analysis before planner/model invocation")
 
+        current_step = "idempotent_replay_while_down"
         replay_status, replay, replay_headers = _api("POST", "/analysis", body={"question": QUESTION},
                                                        key="db-outage")
         calls_after_replay = _planner_call_count()
@@ -273,6 +303,7 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
                 replay_headers.get("idempotency-replay") == "true" and calls_after_replay == 1):
             raise RuntimeError("outage idempotency replay changed result or invoked planner")
 
+        current_step = "after_database_recovery"
         compose("start", "postgres")
         _wait_postgres()
         direct_status, direct_probe, _headers = _api("GET", "/probe/direct-db")
@@ -292,7 +323,12 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
         report["status"] = "passed"
     except Exception as exc:
         report["status"] = "failed"
+        report["failed_step"] = current_step
         report["error_class"] = type(exc).__name__
+        try:
+            report["api_log_error_classes"] = _api_log_error_classes()
+        except Exception:
+            report["api_log_error_classes"] = []
         diagnostic = getattr(exc, "diag", None)
         sqlstate = getattr(exc, "sqlstate", None)
         primary = getattr(diagnostic, "message_primary", None)

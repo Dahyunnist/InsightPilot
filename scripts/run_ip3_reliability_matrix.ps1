@@ -9,7 +9,7 @@ $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Python = if ($env:IP3_PYTHON) { $env:IP3_PYTHON } else { Join-Path $ProjectRoot '.venv\Scripts\python.exe' }
 $BaseImage = 'python:3.12-slim'
 $Projects = @('insightpilot-ip3-compose', 'insightpilot-ip3-db-outage', 'insightpilot-ip3-restart')
-$Ports = @(58080, 55436, 58082, 58081)
+$Ports = @()
 
 if (-not $Execute -or -not $ConfirmSyntheticMatrix) {
     Write-Output '未执行。请同时提供 -Execute -ConfirmSyntheticMatrix 才会启动合成矩阵。'
@@ -27,6 +27,10 @@ $null = New-Item -ItemType Directory -Path $ArtifactDirectory
 $PreviousFixturePath = $env:IP3_RELIABILITY_FIXTURE_PATH
 $PreviousComposeEnvFile = $env:IP3_COMPOSE_EMPTY_ENV_FILE
 $PreviousUseExistingImage = $env:IP3_USE_EXISTING_IMAGE
+$PortEnvNames = @('IP3_HTTP_PORT', 'IP3_RESTART_API_PORT', 'IP3_DB_OUTAGE_API_PORT',
+    'IP3_DB_OUTAGE_DB_PORT', 'IP3_HTTP_BASE', 'IP3_RESTART_API_BASE', 'IP3_DB_OUTAGE_API_BASE')
+$PreviousPortEnv = @{}
+foreach ($name in $PortEnvNames) { $PreviousPortEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 $EmptyComposeEnvFile = Join-Path $ArtifactDirectory 'compose-empty.env'
 [IO.File]::WriteAllText($EmptyComposeEnvFile, '', [Text.UTF8Encoding]::new($false))
 $ComposeEnvArgs = @('--env-file', $EmptyComposeEnvFile)
@@ -40,6 +44,14 @@ function Assert-PortAvailable([int]$Port) {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
     try { $listener.Start(); $listener.Stop() }
     catch { throw "本机端口 $Port 已占用；拒绝启动矩阵。" }
+}
+
+function Get-FreeLoopbackPort {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        return [int]$listener.LocalEndpoint.Port
+    } finally { $listener.Stop() }
 }
 
 function Assert-ProjectEmpty([string]$Project) {
@@ -143,6 +155,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Docker daemon 不可用。' }
     & docker compose version --short | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Docker Compose v2 不可用。' }
+    $allocatedPorts = [System.Collections.Generic.HashSet[int]]::new()
+    $selectedPorts = @()
+    while ($selectedPorts.Count -lt 4) {
+        $candidate = Get-FreeLoopbackPort
+        if ($allocatedPorts.Add($candidate)) { $selectedPorts += $candidate }
+    }
+    $env:IP3_HTTP_PORT = $selectedPorts[0]
+    $env:IP3_RESTART_API_PORT = $selectedPorts[1]
+    $env:IP3_DB_OUTAGE_API_PORT = $selectedPorts[2]
+    $env:IP3_DB_OUTAGE_DB_PORT = $selectedPorts[3]
+    $env:IP3_HTTP_BASE = "http://127.0.0.1:$($env:IP3_HTTP_PORT)"
+    $env:IP3_RESTART_API_BASE = "http://127.0.0.1:$($env:IP3_RESTART_API_PORT)"
+    $env:IP3_DB_OUTAGE_API_BASE = "http://127.0.0.1:$($env:IP3_DB_OUTAGE_API_PORT)"
+    $Ports = @([int]$env:IP3_HTTP_PORT, [int]$env:IP3_RESTART_API_PORT,
+        [int]$env:IP3_DB_OUTAGE_API_PORT, [int]$env:IP3_DB_OUTAGE_DB_PORT)
     foreach ($port in $Ports) { Assert-PortAvailable $port }
     foreach ($project in $Projects) { Assert-ProjectEmpty $project }
 
@@ -203,5 +230,9 @@ finally {
     else { $env:IP3_COMPOSE_EMPTY_ENV_FILE = $PreviousComposeEnvFile }
     if ($null -eq $PreviousUseExistingImage) { Remove-Item Env:IP3_USE_EXISTING_IMAGE -ErrorAction SilentlyContinue }
     else { $env:IP3_USE_EXISTING_IMAGE = $PreviousUseExistingImage }
+    foreach ($name in $PortEnvNames) {
+        if ($null -eq $PreviousPortEnv[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+        else { [Environment]::SetEnvironmentVariable($name, $PreviousPortEnv[$name], 'Process') }
+    }
     if ((Get-Location).Path -eq $ProjectRoot) { Pop-Location }
 }

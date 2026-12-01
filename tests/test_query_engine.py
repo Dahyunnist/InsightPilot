@@ -59,6 +59,17 @@ class MetadataConnection(FakeConnection):
 
 
 class QueryEngineTests(unittest.TestCase):
+    def test_refund_queries_use_postgres_compatible_join_syntax(self):
+        plans = (
+            QueryPlan("approved_refund_amount_rate", "2026-10-05", "2026-10-12", None, None),
+            QueryPlan("approved_refund_campaign_attribution", "2026-10-05", "2026-10-12", None, "campaign"),
+        )
+        for plan in plans:
+            with self.subTest(metric=plan.metric_id):
+                sql = compile_query(plan).sql
+                self.assertIn("JOIN refunds r ON", sql)
+                self.assertNotIn("CROSS JOIN refunds r ON", sql)
+
     def test_postgres_adapter_is_query_engine_and_binds_scope_and_parameters(self):
         connection = FakeConnection([("全部", 0.25)])
         engine = PostgresQueryEngine("unused", tenant_id="tenant-a", pool=FakePool(connection))

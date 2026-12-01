@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import uvicorn
@@ -74,25 +75,50 @@ def direct_db():
 def terminate_pool_session(authorization: str | None = Header(default=None)) -> dict:
     if authorization != f"Bearer {TOKEN}":
         raise HTTPException(status_code=401, detail={"reason": "invalid_bearer_token"})
-    pool = engine._connection_pool()
     terminated = False
     disconnect_error_class = None
-    with pool.connection() as connection:
-        backend_pid = connection.execute("SELECT pg_backend_pid()").fetchone()[0]
-        with psycopg.connect(os.environ["IP3_ADMIN_DSN"], autocommit=True) as admin:
-            terminated = bool(admin.execute(
-                "SELECT pg_terminate_backend(%s)", (backend_pid,)).fetchone()[0])
+    try:
+        pool = engine._connection_pool()
         try:
-            connection.execute("SELECT 1").fetchone()
+            with pool.connection() as connection:
+                backend_pid = connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+                with psycopg.connect(os.environ["IP3_ADMIN_DSN"], autocommit=True) as admin:
+                    terminated = bool(admin.execute(
+                        "SELECT pg_terminate_backend(%s)", (backend_pid,)).fetchone()[0])
+                try:
+                    connection.execute("SELECT 1").fetchone()
+                except Exception as exc:
+                    disconnect_error_class = type(exc).__name__
         except Exception as exc:
-            disconnect_error_class = type(exc).__name__
-    query = compile_query(RulePlanner().plan(
-        "2026-10-05 至 2026-10-11 华东批准退款金额率是多少？"))
-    _rows, backend = engine.execute_readonly(query, tenant_id="tenant-a")
-    return {"status": "passed" if terminated and disconnect_error_class and backend == "postgresql" else "failed",
-            "backend_terminated": terminated,
-            "disconnect_error_class": disconnect_error_class,
-            "recovery_query_completed": backend == "postgresql"}
+            disconnect_error_class = disconnect_error_class or type(exc).__name__
+
+        query = compile_query(RulePlanner().plan(
+            "2026-10-05 至 2026-10-11 华东批准退款金额率是多少？"))
+        backend = None
+        recovery_error_class = None
+        recovery_failure_code = None
+        recovery_attempts = 0
+        for recovery_attempts in range(1, 6):
+            try:
+                _rows, backend = engine.execute_readonly(query, tenant_id="tenant-a")
+                break
+            except Exception as exc:
+                recovery_error_class = type(exc).__name__
+                recovery_failure_code = getattr(exc, "failure_code", None)
+                time.sleep(0.25)
+        return {"status": "passed" if terminated and disconnect_error_class and backend == "postgresql" else "failed",
+                "backend_terminated": terminated,
+                "disconnect_error_class": disconnect_error_class,
+                "recovery_query_completed": backend == "postgresql",
+                "recovery_backend": backend,
+                "recovery_attempts": recovery_attempts,
+                "last_recovery_error_class": recovery_error_class,
+                "last_recovery_failure_code": recovery_failure_code}
+    except Exception as exc:
+        # Synthetic test endpoint reports exception type only; never expose DSN or SQL details.
+        return {"status": "error", "error_class": type(exc).__name__,
+                "failure_code": getattr(exc, "failure_code", None),
+                "sqlstate": getattr(exc, "sqlstate", None)}
 
 
 if __name__ == "__main__":
