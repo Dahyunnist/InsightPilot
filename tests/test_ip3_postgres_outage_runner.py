@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from data.ip3_reliability_fixture import DATA_FINGERPRINT, DATA_VERSION, create_fixture
-from scripts.verify_ip3_postgres_service_outage import _read_fixture_identity
+from scripts.verify_ip3_postgres_service_outage import _read_fixture_identity, _wait_api
 
 
 class IP3PostgresOutageRunnerTests(unittest.TestCase):
@@ -25,6 +27,25 @@ class IP3PostgresOutageRunnerTests(unittest.TestCase):
         self.assertIn("postgresql-ip3-reliability-bootstrap.sql:ro", compose)
         self.assertNotIn("from insightpilot.runner import read_data_identity", runner)
         self.assertNotIn("from scripts.prepare_ip4_postgres import prepare", runner)
+
+    def test_api_startup_probe_retries_transient_non_json_response(self):
+        with patch("scripts.verify_ip3_postgres_service_outage._api", side_effect=[
+            json.JSONDecodeError("invalid startup response", "", 0),
+            (200, {"status": "ok"}, {}),
+        ]) as api, patch("scripts.verify_ip3_postgres_service_outage.time.sleep"):
+            _wait_api(timeout=1)
+        self.assertEqual(api.call_count, 2)
+
+    def test_api_startup_probe_timeout_reports_error_class_without_response_body(self):
+        with patch(
+            "scripts.verify_ip3_postgres_service_outage._api",
+            side_effect=json.JSONDecodeError("private response body", "", 0),
+        ), patch("scripts.verify_ip3_postgres_service_outage.time.sleep"), patch(
+            "scripts.verify_ip3_postgres_service_outage.time.monotonic", side_effect=[0, 0, 1]
+        ):
+            with self.assertRaisesRegex(TimeoutError, "JSONDecodeError") as raised:
+                _wait_api(timeout=0.5)
+        self.assertNotIn("private response body", str(raised.exception))
 
 
 if __name__ == "__main__":

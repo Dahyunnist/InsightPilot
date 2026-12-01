@@ -75,15 +75,20 @@ def _wait_postgres(timeout: float = 40) -> None:
 
 def _wait_api(timeout: float = 30) -> None:
     deadline = time.monotonic() + timeout
+    last_probe_error: str | None = None
     while time.monotonic() < deadline:
         try:
             status, _body, _headers = _api("GET", "/health", timeout=2)
             if status == 200:
                 return
-        except (OSError, TimeoutError, urllib.error.URLError):
-            pass
+            last_probe_error = f"HTTP_{status}"
+        except (OSError, TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
+            # Compose may expose the port before the API is ready to return JSON.
+            # Retry only during this bounded startup probe; later request failures remain visible.
+            last_probe_error = type(exc).__name__
         time.sleep(0.25)
-    raise TimeoutError("synthetic API did not become healthy")
+    suffix = f"; last probe: {last_probe_error}" if last_probe_error else ""
+    raise TimeoutError(f"synthetic API did not become healthy{suffix}")
 
 
 def _planner_call_count() -> int:
