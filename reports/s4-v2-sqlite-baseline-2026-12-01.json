@@ -1,0 +1,38 @@
+{
+  "status": "sqlite_baseline_only_product_tests_blocked",
+  "database_version": "insightpilot-enterprise-v1",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "order_count": 50000,
+  "query_sha256": "a518aca666b1401f301e916a74b14fa71599aaf4a7151a1b6b4bc6f966f68a38",
+  "query_plan": [
+    "MATERIALIZE refunds_by_order",
+    "SCAN refunds USING INDEX idx_refunds_order",
+    "SEARCH o USING INDEX idx_orders_time_region (ordered_at>? AND ordered_at<?)",
+    "SEARCH r USING AUTOMATIC COVERING INDEX (order_id=?) LEFT-JOIN",
+    "USE TEMP B-TREE FOR GROUP BY"
+  ],
+  "query_result_group_count": 4,
+  "warmups": 5,
+  "repetitions": 30,
+  "sqlite_query_latency_ms": {
+    "p50": 42.82,
+    "p95": 55.678,
+    "max": 66.212
+  },
+  "sqlite_vm_instructions": {
+    "limit": 250000,
+    "observed": 911898,
+    "budget_exceeded": true,
+    "measurement_capped": false,
+    "method": "stdlib sqlite3 progress handler called once per SQLite VM instruction",
+    "scope": "SQLite engine query only; does not test InsightPilot runner enforcement"
+  },
+  "product_evaluation": {
+    "status": "blocked_sqlglot_unavailable",
+    "product_p95_ms": null,
+    "product_vm_budget_validation": null,
+    "safety_case_results": null
+  },
+  "model_calls": 0,
+  "interpretation": "Local stdlib SQLite baseline for one fixed aggregate query. It is not product API latency, product VM-budget enforcement, 30-case safety execution, or a model evaluation."
+}

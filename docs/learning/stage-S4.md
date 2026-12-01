@@ -89,4 +89,10 @@ S4 完成。原型阶段均有中文提交。后续阶段应另加真实脱敏�
 
 新增数值题的 gold 由只读 stdlib SQLite 查询独立计算，绑定 `insightpilot-enterprise-v1`、seed `20261020`、50,000 笔合成订单及数据库 fingerprint `c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92`。题面单独公开；labels 与 gold 留在 `.tmp/s4-v2-candidate/`，gold delta SHA-256 为 `432553de375dadbca8d6738adf7ab5b0fb44a6eaef70eefca23701b02adf70e5`。
 
-冻结状态是候选，不代表产品评测通过。当前环境缺 `sqlglot`，安全产品查询路径未运行；运行耗时、P95、VM 指令数及拦截率均未测，报告相应标为 blocked/null。不得把旧 22 题模型结果说成 30 题结果。定向隔离、哈希、类别数、ID 唯一、blind/gold 分离与敏感值检查由 `tests/test_s4_v2_candidate.py` 覆盖。
+冻结状态是候选，不代表产品评测通过。当前环境缺 `sqlglot`，安全产品查询路径未运行；产品运行耗时、P95、VM 指令数及拦截率均未测，仍为 blocked/null。不得把旧 22 题模型结果说成 30 题结果。定向隔离、哈希、类别数、ID 唯一、blind/gold 分离与敏感值检查由 `tests/test_s4_v2_candidate.py` 覆盖。
+
+## 2026-12-01：50k SQLite 基准（非产品验收）
+
+用只读 stdlib SQLite 对冻结数值题对应聚合查询做 5 次预热、30 次计时。50,000 笔固定合成订单上，SQLite 查询 P50 为 42.820 ms、P95 为 55.678 ms；查询计划使用 `idx_orders_time_region` 与 `idx_refunds_order`，并建立自动覆盖索引和临时分组 B-tree。逐 VM 指令 progress handler 实测 911,898 条指令，超过 250,000 参考预算。
+
+这些是 SQLite 引擎单条查询测量，不是 InsightPilot 产品 P95、runner 的 VM 预算拦截验证，也不代表 30 题安全评测。产品查询仍因缺 `sqlglot` blocked；30 题产品执行、2 秒门限和安全拦截率没有实测。完整无结果正文报告：`reports/s4-v2-sqlite-baseline-2026-12-01.json`；脚本与小型临时库回归：`scripts/benchmark_s4_sqlite_baseline.py`、`tests/test_s4_sqlite_baseline.py`。
