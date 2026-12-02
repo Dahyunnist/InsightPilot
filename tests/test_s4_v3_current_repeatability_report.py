@@ -12,6 +12,7 @@ REPORT_PATH = ROOT / "reports/s4-v3-rule-repeatability-2026-12-02-r3.json"
 class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
     def test_report_binds_current_sources_frozen_inputs_and_budgets(self):
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+        manifest = json.loads((ROOT / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(report["evidence_kind"], "deterministic_ruleplanner_repeatability")
         self.assertTrue(report["synthetic_only"])
         self.assertEqual(report["model_calls"], 0)
@@ -56,6 +57,10 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
             self.assertEqual(report[key], hashlib.sha256(source.read_bytes()).hexdigest())
         for key in ("blind_sha256", "gold_sha256", "database_sha256", "database_fingerprint"):
             self.assertRegex(report[key], r"^[0-9a-f]{64}$")
+            self.assertEqual(report[key], manifest[key])
+        self.assertEqual(report["case_count"], manifest["case_count"])
+        self.assertEqual(report["counts"], manifest["counts"])
+        self.assertEqual(report["order_count"], manifest["order_count"])
         raw = REPORT_PATH.read_text(encoding="utf-8")
         self.assertNotRegex(raw, r'"(?:case_id|question|sql|rows|answer|failure_detail)"\s*:')
         self.assertNotRegex(raw, r"[A-Z]:\\Users\\|Bearer\s+|api[_-]?key")
