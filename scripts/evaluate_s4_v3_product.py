@@ -8,6 +8,7 @@ import sqlite3
 import statistics
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +52,7 @@ WHERE {' AND '.join(filters)}
 GROUP BY {group_sql}
 ORDER BY group_value"""
     uri = database.resolve().as_uri() + "?mode=ro"
-    with sqlite3.connect(uri, uri=True) as connection:
+    with closing(sqlite3.connect(uri, uri=True)) as connection:
         connection.execute("PRAGMA query_only = ON")
         connection.row_factory = sqlite3.Row
         return [dict(row) for row in connection.execute(sql, params)]
@@ -81,7 +82,7 @@ def run(root: Path = ROOT, output: Path | None = None) -> dict:
     labels = json.loads(labels_path.read_text(encoding="utf-8"))
     if len(cases) != 30 or len(gold) != 15 or len(labels) != 30:
         raise ValueError("S4 v3 frozen case or oracle count mismatch")
-    with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as connection:
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         identity = dict(connection.execute(
             "SELECT key,value FROM data_meta WHERE key IN ('data_fingerprint','order_count')"
         ))

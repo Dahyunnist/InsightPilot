@@ -26,12 +26,11 @@
 $env:LLM_API_KEY='test-only'
 $env:LLM_BASE_URL='http://127.0.0.1'
 $env:LLM_MODEL='test-only'
-python scripts/freeze_s4_v3.py
-python scripts/evaluate_s4_v3_product.py --output docs/learning/s4-v3-rule-report-2026-12-01.json
-python -m pytest tests/test_s4_v3_freeze.py tests/test_ip4_v3_holdout.py tests/test_query_engine_contract.py tests/test_ip1_sqlite_postgres_parity.py -q
+python scripts/reproduce_s4_v3_rule.py
+python -m pytest tests/test_s4_v3_e2e_contract.py tests/test_s4_v3_freeze.py tests/test_query_engine_contract.py tests/test_s4_v3_repeatability_report.py -q
 ```
 
-环境变量只为禁用外部模型的本地测试提供占位配置；该评测没有模型请求。完整回归在 Windows Python 3.14 环境仍受 `test_ip3_mcp_cancellation.py` 异步事件等待阻塞；`test_s7_enterprise_dataset.py::S7EnterpriseDatasetTests::test_concurrency_limit_and_live_cancel_survive_request_boundary` 单测也因 2 秒内 planner 未进入而失败。不能将定向测试替代全套回归。
+命令在系统临时目录生成独立合成库与冻结输入，不读取仓库 `.tmp/`，不覆盖已有报告。环境变量只为导入 API 的本地测试提供占位配置；不发模型请求。五轮 P95 是历史聚合报告数值；新运行会输出新的实测 P95。完整回归在 Windows Python 3.14 环境仍受 `test_ip3_mcp_cancellation.py` 异步事件等待阻塞；`test_s7_enterprise_dataset.py::S7EnterpriseDatasetTests::test_concurrency_limit_and_live_cancel_survive_request_boundary` 单测也因 2 秒内 planner 未进入而失败。不能将定向测试替代全套回归。
 
 ## 设计取舍与失败路径
 
@@ -51,5 +50,9 @@ python -m pytest tests/test_s4_v3_freeze.py tests/test_ip4_v3_holdout.py tests/t
 ## 2026-12-02：五轮确定性重复基线
 
 同一冻结 S4 v3 合成集连续运行五次：每轮状态 30/30、数值 oracle 15/15，模型调用 0。五轮整套 P95（ms）：23.172, 24.569, 22.603, 23.382, 22.405。本次 runner SHA-256 为 `a2513a3c7b846eb97b87440c606174a988e438c377acf83139f77908f27b3c9c`；blind/gold/数据库 SHA-256 与类别数见 [r2 聚合报告](../../reports/s4-v3-rule-repeatability-2026-12-02-r2.json)。
+
+可复现命令：`python scripts/reproduce_s4_v3_rule.py`。它在独立系统临时目录新建 50,000 单合成库，运行五轮产品 RulePlanner，并只输出聚合数值、哈希和 P95；不读仓库 `.tmp/`，不产生模型请求。契约测试覆盖 15/8/7 分类、2 秒/250,000 VM 配额、未知指标 fail-closed、哈希漂移拒绝、失败样本保留、重复运行一致与聚合报告脱敏。结果只代表固定合成集上的规则路径，不代表 LLM 能力、独立样本或生产 SLA。
+
+上方 r2 报告保留当时的 evaluator 源码哈希。此后为保证 Windows 临时数据库可释放，评测器显式关闭只读 SQLite 连接；复现命令输出当前 evaluator 哈希与新一轮实测，不改写 r2 历史记录。
 
 该结果复用同一 50,000 单合成库和同一题集，不是独立样本、模型评测或生产 SLA；VM 计数按 1,000 步采样。
