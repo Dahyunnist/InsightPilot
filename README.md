@@ -2,6 +2,8 @@
 
 本地、只读的零售分析 Agent 原型。支持退款指标、campaign 归因与合成营销净 ROI；要求明确日历日期。
 
+电商退款率与营销 ROI 是财务决策指标；自由 Text-to-SQL 可能跨租户读数、泄露 PII、改变筛选口径或执行写操作。InsightPilot 因此只让模型选择登记指标和维度，再由模板编译 SQL；SQLGlot AST 白名单、SQLite 只读授权、2 秒超时和 250,000 VM 指令预算共同拦截越权与超耗。50,000 单均为固定种子的合成订单，不是客户数据或生产效果证明。
+
 ## 启动
 
 需要 Python 3.11+。SQL 策略使用 SQLGlot。模型驱动的评测与 CLI 需要根目录 `.env`，包含 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`；可选 `LLM_TIMEOUT_SECONDS`、`LLM_MAX_COMPLETION_TOKENS`。`.env` 已加入忽略列表，不应提交密钥。
