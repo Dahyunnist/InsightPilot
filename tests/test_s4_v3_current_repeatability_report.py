@@ -40,6 +40,7 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
         } for row in report["runs"]))
         self.assertTrue(all(row["query_count"] == 15 and
                             row["max_latency_ms"] > 0 and
+                            row["p95_ms"] < report["limits"]["timeout_seconds"] * 1000 and
                             row["max_vm_steps_lower_bound"] > 0 and
                             row["max_vm_steps_lower_bound"] <= 250_000 and
                             row["timeout_interceptions"] == 0 and
