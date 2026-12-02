@@ -162,7 +162,8 @@ def run(root: Path = ROOT, output: Path | None = None) -> dict:
     }
     output = output or root / "docs/learning/s4-v3-rule-report-2026-12-01.json"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    public_report = {key: value for key, value in report.items() if key != "cases"}
+    output.write_text(json.dumps(public_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return report
 
 
