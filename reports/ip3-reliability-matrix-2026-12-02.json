@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "source_identity": {
+    "git_sha": "d44ccfc22670d08c66fe98fe616f0debd4b6316c",
+    "status": "recorded"
+  },
+  "http_concurrency": [
+    {
+      "concurrency": 1,
+      "requests": 1,
+      "p50_ms": 205.746,
+      "p95_ms": 205.746,
+      "success_count": 1,
+      "http_429_count": 0,
+      "http_429_reason_counts": {},
+      "http_503_count": 0,
+      "run_id_count": 1,
+      "unique_run_id_count": 1,
+      "request_id_match_count": 1,
+      "run_id_evidence": [
+        {
+          "request_index": 0,
+          "http_status": 200,
+          "run_id": "48c37074-878c-422b-85ee-038bc35980eb",
+          "request_id_matches": true
+        }
+      ]
+    },
+    {
+      "concurrency": 5,
+      "requests": 5,
+      "p50_ms": 191.989,
+      "p95_ms": 196.447,
+      "success_count": 5,
+      "http_429_count": 0,
+      "http_429_reason_counts": {},
+      "http_503_count": 0,
+      "run_id_count": 5,
+      "unique_run_id_count": 5,
+      "request_id_match_count": 5,
+      "run_id_evidence": [
+        {
+          "request_index": 0,
+          "http_status": 200,
+          "run_id": "385c24c1-6847-4efa-8240-34c3d7e80735",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 1,
+          "http_status": 200,
+          "run_id": "db0f80ad-096e-4065-8b9a-2e95673802a9",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 2,
+          "http_status": 200,
+          "run_id": "a669f0c4-b47b-4a24-8c40-cd6dc1c4fff9",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 3,
+          "http_status": 200,
+          "run_id": "971aadc6-c7a4-4811-a7e9-9c21fe531d68",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 4,
+          "http_status": 200,
+          "run_id": "221fb915-aec2-4825-a76a-7e10a4aeee8d",
+          "request_id_matches": true
+        }
+      ]
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "p50_ms": 19.489,
+      "p95_ms": 263.544,
+      "success_count": 8,
+      "http_429_count": 12,
+      "http_429_reason_counts": {
+        "concurrency_limit": 12
+      },
+      "http_503_count": 0,
+      "run_id_count": 20,
+      "unique_run_id_count": 20,
+      "request_id_match_count": 20,
+      "run_id_evidence": [
+        {
+          "request_index": 0,
+          "http_status": 200,
+          "run_id": "944a18a0-e541-4595-bac2-4c2e38024c13",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 1,
+          "http_status": 200,
+          "run_id": "f851674d-a5ca-4311-8b76-400e1d7ced4e",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 2,
+          "http_status": 200,
+          "run_id": "5eb680c9-b353-408a-8d78-4b4fe109eae2",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 3,
+          "http_status": 429,
+          "run_id": "149efb58-dadc-495e-81a3-fc88cc9e32c8",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 4,
+          "http_status": 200,
+          "run_id": "7d4d8d8c-966e-4796-bbb3-07e7ef2301ff",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 5,
+          "http_status": 200,
+          "run_id": "6e21455c-1e72-4b1c-adce-5a2017caaed8",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 6,
+          "http_status": 429,
+          "run_id": "2a9ec6ce-c31b-4f20-a516-ad4e639bd54d",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 7,
+          "http_status": 200,
+          "run_id": "b9115124-a761-446d-8506-ec94c0561bf0",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 8,
+          "http_status": 200,
+          "run_id": "a121540c-6e1d-4bb7-8e82-9e329c25aa2a",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 9,
+          "http_status": 200,
+          "run_id": "6bab43cc-56cb-4353-8389-392c86f625d5",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 10,
+          "http_status": 429,
+          "run_id": "b8b3cf62-be1e-41a3-a46a-dfc46522fd60",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 11,
+          "http_status": 429,
+          "run_id": "2f919117-cffd-414d-b4cb-34becacb853a",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 12,
+          "http_status": 429,
+          "run_id": "8c113e4c-78ab-456f-9cd3-5457335a9379",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 13,
+          "http_status": 429,
+          "run_id": "60e598d4-62f2-4d68-b463-cba43c060c89",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 14,
+          "http_status": 429,
+          "run_id": "574af766-9865-42f2-bb2e-c63d05229c27",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 15,
+          "http_status": 429,
+          "run_id": "cc9bb51c-3490-4b70-b698-f81f491f506d",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 16,
+          "http_status": 429,
+          "run_id": "e695147b-a17e-4ce0-a07d-2c4d662d12c4",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 17,
+          "http_status": 429,
+          "run_id": "0843b4e5-e3d6-4e74-8c45-c8a6734f7411",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 18,
+          "http_status": 429,
+          "run_id": "73e3e525-e461-4186-8a06-0f610f6f95c8",
+          "request_id_matches": true
+        },
+        {
+          "request_index": 19,
+          "http_status": 429,
+          "run_id": "80ede3bd-74d1-440f-8e7d-844930ec040b",
+          "request_id_matches": true
+        }
+      ]
+    }
+  ],
+  "idempotency": {
+    "first_status": 200,
+    "replay_status": 200,
+    "same_run_id": true,
+    "run_id": "30f39bf9-6922-4437-8ee6-762a3d28ec38",
+    "conflict_status": 409
+  },
+  "cancellation": {
+    "run_id": "ef461254-7ac8-4daa-bfb6-e2936e56d5ae",
+    "running_replay_status": 202,
+    "replay_header": "true",
+    "cancel_status": 202,
+    "final_http_status": 409,
+    "final_status": "cancelled",
+    "persisted_status": "cancelled",
+    "cancel_requested": true
+  },
+  "postgres_connection": {
+    "backend_terminated": true,
+    "disconnect_error_class": "AdminShutdown",
+    "recovery_query_completed": true
+  },
+  "postgres_service": {
+    "baseline_run_id": "daf90b6c-cc90-4faf-9f33-d99d2155e94c",
+    "outage_run_id": "2827e5d1-df91-457d-8a2e-21c19c237e65",
+    "outage_http_status": 502,
+    "recovery_run_id": "a2e542ba-bdfb-4c24-aa15-376605b32bc2",
+    "recovery_http_status": 200
+  },
+  "service_restart": {
+    "run_id": "b80e877d-670c-4a37-bac3-9c0f8af1d10a",
+    "container_id_stable": true,
+    "recovered_status": "interrupted",
+    "retry_status": 409,
+    "retry_run_id": "b80e877d-670c-4a37-bac3-9c0f8af1d10a"
+  },
+  "compose_cleanup": {
+    "status": "passed",
+    "checked_projects": [
+      {
+        "project": "insightpilot-ip3-compose",
+        "container_check": "passed",
+        "container_count": 0,
+        "network_check": "passed",
+        "network_count": 0,
+        "empty": true
+      },
+      {
+        "project": "insightpilot-ip3-db-outage",
+        "container_check": "passed",
+        "container_count": 0,
+        "network_check": "passed",
+        "network_count": 0,
+        "empty": true
+      },
+      {
+        "project": "insightpilot-ip3-restart",
+        "container_check": "passed",
+        "container_count": 0,
+        "network_check": "passed",
+        "network_count": 0,
+        "empty": true
+      }
+    ]
+  },
+  "detail_policy": "statuses, latency, and run IDs only; no question, SQL, parameters, answer rows, or credentials"
+}
