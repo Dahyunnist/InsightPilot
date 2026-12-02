@@ -50,6 +50,6 @@ python -m pytest tests/test_s4_v3_freeze.py tests/test_ip4_v3_holdout.py tests/t
 
 ## 2026-12-02：五轮确定性重复基线
 
-同一冻结 S4 v3 合成集连续运行五次：每轮状态 30/30、数值 oracle 15/15，模型调用 0。五轮整套 P95（ms）：20.774, 21.537, 20.59, 29.435, 22.999。源码与 blind/gold/数据库 SHA-256 见 eports/s4-v3-rule-repeatability-2026-12-02.json。
+同一冻结 S4 v3 合成集连续运行五次：每轮状态 30/30、数值 oracle 15/15，模型调用 0。五轮整套 P95（ms）：20.774, 21.537, 20.59, 29.435, 22.999。源码与 blind/gold/数据库 SHA-256 见 reports/s4-v3-rule-repeatability-2026-12-02.json。
 
 该结果复用同一 50,000 单合成库和同一题集，不是独立样本、模型评测或生产 SLA；VM 计数按 1,000 步采样。
