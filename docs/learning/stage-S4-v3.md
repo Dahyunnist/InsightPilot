@@ -57,4 +57,8 @@ python -m pytest tests/test_s4_v3_e2e_contract.py tests/test_s4_v3_freeze.py tes
 
 评测器显式关闭只读 SQLite 连接，避免 Windows 临时库句柄残留。r2 与 r3 均保留，报告合同测试分别校验历史哈希和当前 SHA。
 
+## S4 v2 探索脚本边界
+
+未跟踪的 `scripts/evaluate_s4_v2_product.py` 不纳入正式 S4 评测证据：它从本机冻结候选读取 gold delta，但 15 道数值题里仅 1 道有精确 oracle，其余 14 道未评分；输出还含逐题状态。它不能证明 30 题数值准确率，也不替代 v3 的脱敏聚合报告。本轮仅审阅脚本逻辑，未读取其 `.tmp` 输入、运行脚本或提交该文件。
+
 该结果复用同一 50,000 单合成库和同一题集，不是独立样本、模型评测或生产 SLA；VM 计数按 1,000 步采样。

@@ -70,6 +70,12 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
             self.assertIn("reports/s4-v3-rule-repeatability-2026-12-02-r3.json", text)
         self.assertRegex(values, re.compile(r"^[0-9]+(?:\.[0-9]+)?(?:, [0-9]+(?:\.[0-9]+)?){4}$"))
 
+    def test_business_boundary_rejects_free_text_to_sql(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for phrase in ("固定分子、分母、日期窗和数据版本", "自由 Text-to-SQL",
+                       "难以稳定审计和重放", "已批准口径的问题应澄清或拒绝"):
+            self.assertIn(phrase, readme)
+
 
 if __name__ == "__main__":
     unittest.main()
