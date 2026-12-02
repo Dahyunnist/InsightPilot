@@ -253,3 +253,13 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 矩阵绑定源码提交 `77d570c5f379fc67dbba6abf09225cc370fd836a`，状态 `passed`，`synthetic_only=true`，`model_calls=0`。幂等首发/重放均 200 且 run_id 相同；取消重放先观测 202，取消请求 202，最终状态为 cancelled；并发 1/5/20 分别为 1/0/0、5/0/0、8/12/0 个 200/429/503；PostgreSQL outage/recovery 为 502/200；重启后状态为 interrupted。清理报告确认三个专用 Compose 项目容器和网络均为 0，未删卷。摘要与清理证明：`reports/ip3-reliability-host-public-summary-2026-12-01.json`、`reports/ip3-reliability-host-cleanup-2026-12-01.json`；完整临时证据保留在本地 `.tmp/`，不纳入提交。
 
 离线定向测试 `tests/test_ip3_compose_runner.py tests/test_ip3_reliability_runner.py tests/test_ip3_http_probe.py tests/test_ip3_reliability_matrix.py`：`22 passed`。该矩阵是固定 planner/合成数据的本地 Docker 宿主验证，不证明生产 SLA，也不代表 IP-4 双后端模型评测完成。远端安全分支复核受 Windows OpenSSH `NtCreateDirectoryObject ... 0xC0000022` 阻断；本轮不推送。
+
+## 2026-12-02 IP-3 宿主矩阵复验
+
+在 Docker Desktop 宿主从 `f942e86b9c9e0b3fa4c4677b7e522e708c987784` 运行完整合成矩阵。状态 `passed`；外部模型/API 调用 0。固定本地 planner 的计数是测试替身调用，不是供应商请求。
+
+并发 1/5/20 分别有 1/1、5/5、8/20 个成功请求；20 并发其余 12 个请求按并发上限返回 429，503 为 0。P95 分别为 196.256、204.483、272.764 ms；最后一项包含被限流响应。矩阵还验证同键重放、冲突拒绝、取消终态持久化、PostgreSQL 断连/停服后的恢复，以及进程重启后 `interrupted` 与同键 409。
+
+清理检查通过：三个 IP-3 专用 Compose 项目的容器和网络均为 0；卷保留。正式报告 `reports/ip3-reliability-matrix-2026-12-02-r3.json` 只保存合成范围、聚合状态和性能数值，不含 run/trace ID、问题、SQL 或查询结果。原始宿主产物仍留在本机 `.tmp/`，没有纳入提交。
+
+这是绑定单一源码 SHA 的本机合成 Docker 运行，不证明持续吞吐、生产 SLA 或 IP-4 模型效果。20 并发 P95 受 12 个 429 样本影响，不能与成功请求延迟等同。
