@@ -1,5 +1,8 @@
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -106,6 +109,20 @@ class S4V3EndToEndContractTests(unittest.TestCase):
         self.assertNotRegex(serialized, r'"(?:question|gold|sql|rows|case_id)"\s*:')
         runner_path = Path(__file__).resolve().parents[1] / "scripts/evaluate_s4_v3_product.py"
         self.assertEqual(result["runner_source_sha256"], hashlib.sha256(runner_path.read_bytes()).hexdigest())
+
+    def test_documented_direct_command_runs_from_repository_root(self):
+        root = Path(__file__).resolve().parents[1]
+        script = root / "scripts/reproduce_s4_v3_rule.py"
+        environment = os.environ.copy()
+        environment.update({"LLM_API_KEY": "test-only", "LLM_BASE_URL": "http://127.0.0.1",
+                            "LLM_MODEL": "test-only"})
+        completed = subprocess.run([sys.executable, str(script)], cwd=root, env=environment,
+                                   capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertEqual(result["counts"], {"numeric": 15, "ambiguity": 8, "refusal": 7})
+        self.assertTrue(all(item["passed"] == 30 for item in result["runs"]))
+        self.assertEqual(result["model_calls"], 0)
 
     def test_readme_documents_five_p95_values_and_safe_command(self):
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")

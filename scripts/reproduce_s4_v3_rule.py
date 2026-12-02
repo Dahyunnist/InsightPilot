@@ -4,14 +4,15 @@ from __future__ import annotations
 import hashlib
 import json
 import statistics
+import sys
 import tempfile
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
 from scripts.evaluate_s4_v3_product import run
 from scripts.freeze_s4_v3 import freeze
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def reproduce() -> dict:
