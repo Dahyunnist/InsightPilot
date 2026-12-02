@@ -146,3 +146,9 @@ IP-1/IP-3 宿主入口 `scripts/run_ip1_ip3_host_validation.ps1` 的 Docker 前�
 
 
 IP-4 新 30 题×5 轮模型评测仅有离线预算计划，峰值请求预留为 .3528；输入按 4,000 bytes 保守折算 4,000 tokens，输出上限 960 tokens，采用 DeepSeek Flash 峰价。该数值是规划上界，不是当前余额或 cap 余量；余量置 null，执行前需核对当前累计账本、供应商余额及重试预留。旧 22 题授权不覆盖新评测；当前模型调用为 0。计划仅保存冻结哈希和聚合预算，不含题面或 gold。详见 [预算计划](../reports/s4-v3-model-eval-budget-plan-2026-12-02.json)。
+
+## 2026-12-02 S4 runner 离线交付
+
+实现 `scripts/run_s4_v3_model_eval.py`，并以预算计划固定 manifest、blind、gold、数据库身份。零调用 dry-run 报告见 [脱敏预检摘要](../reports/s4-v3-model-eval-preflight-2026-12-02.json)，本机细项保留在 `.tmp/`；报告不含题面、逐题评分或账本消费明细。
+
+调用上限为 150 次（含格式修复），峰值预留 $0.3528；单题最多 2 次请求、单题超时 30 秒、单次请求超时 15 秒。请求预算持久化到本地检查点后才允许发出；中断可按同一授权标识和冻结哈希续跑，已预留请求仍计入全局上限。检查点仅保存在 `.tmp/`，不纳入提交。用户字段严格限制为 `question`、`candidate_metrics`、`allowed_metric_ids`；gold 只在本地、全部回答结束后评分。离线测试 11 项及 3 个子测试通过。未读 `.env`、未检查供应商余额、模型调用 0；账本没有新鲜时间戳，真实评测仍 blocked，需新鲜预算/余额证据及新评测授权。

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from insightpilot.config import Settings
 from insightpilot.enterprise_evaluate import EvaluationBudget
 from insightpilot.metrics import METRICS
-from insightpilot.planner import OpenAICompatiblePlanner
+from insightpilot.planner import OpenAICompatiblePlanner, PlanError
 from scripts import run_s4_v3_model_eval as runner
 
 PUBLIC_PREFLIGHT = runner.ROOT / "reports/s4-v3-model-eval-preflight-2026-12-02.json"
@@ -49,6 +49,11 @@ class S4V3ModelEvalRunnerTests(unittest.TestCase):
         self.assertAlmostEqual(report["peak_reserve_usd"], 0.3528)
         self.assertEqual(report["provider_balance"], "not_checked")
         self.assertEqual(report["ledger_freshness"], "unknown_timestamp_not_verified_for_execution")
+        plan = json.loads((runner.ROOT / "reports/s4-v3-model-eval-budget-plan-2026-12-02.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["manifest_sha256"], plan["manifest_sha256"])
+        self.assertEqual(report["request_limits"], {"max_calls_per_case": 2,
+                                                      "max_wall_seconds_per_case": 30.0,
+                                                      "max_seconds_per_request": 15.0})
         self.assertEqual(report["runner_source_sha256"], runner._sha(Path(runner.__file__)))
         def object_keys(value):
             if isinstance(value, dict):
@@ -79,6 +84,52 @@ class S4V3ModelEvalRunnerTests(unittest.TestCase):
                                  for message in captured[0]["messages"]), runner.INPUT_CAP_BYTES)
         self.assertNotIn("gold", captured[0]["messages"][1]["content"].lower())
 
+        def nested_keys(value):
+            if isinstance(value, dict):
+                return set(value).union(*(nested_keys(item) for item in value.values()))
+            if isinstance(value, list):
+                return set().union(*(nested_keys(item) for item in value)) if value else set()
+            return set()
+        self.assertFalse(nested_keys(user_payload) & {"gold", "sql", "rows", "answer", "query_results"})
+
+    def test_single_case_has_two_call_and_thirty_second_deadline(self):
+        settings = Settings(api_key="test-only", base_url="http://127.0.0.1/v1", model="test-only",
+                            timeout_seconds=99, max_completion_tokens=960, database_path=Path("unused"))
+        budget = runner.S4EvaluationBudget(cap_usd=runner.peak_reserve_usd(), max_calls=runner.MAX_REQUESTS,
+                                           prompt_tokens=runner.INPUT_CAP_TOKENS,
+                                           completion_tokens=runner.OUTPUT_CAP_TOKENS)
+        planner = runner.S4BudgetedPlanner(settings, budget)
+        planner.begin_case()
+        seen_timeouts = []
+
+        def fake_complete(instance, *_args):
+            seen_timeouts.append(instance.settings.timeout_seconds)
+            return {"clarify": True}
+
+        with patch("insightpilot.planner.OpenAICompatiblePlanner._complete", autospec=True,
+                   side_effect=fake_complete):
+            for _ in range(runner.MAX_CALLS_PER_CASE):
+                planner._complete("synthetic", [], [])
+            with self.assertRaisesRegex(PlanError, "per-case model request budget"):
+                planner._complete("synthetic", [], [])
+        self.assertEqual(len(seen_timeouts), runner.MAX_CALLS_PER_CASE)
+        self.assertTrue(all(0 < timeout <= runner.MAX_REQUEST_TIMEOUT_SECONDS for timeout in seen_timeouts))
+        self.assertEqual(budget.calls, runner.MAX_CALLS_PER_CASE)
+
+    def test_expired_single_case_deadline_stops_before_reservation_or_network(self):
+        settings = Settings(api_key="test-only", base_url="http://127.0.0.1/v1", model="test-only",
+                            timeout_seconds=5, max_completion_tokens=960, database_path=Path("unused"))
+        budget = runner.S4EvaluationBudget(cap_usd=runner.peak_reserve_usd(), max_calls=runner.MAX_REQUESTS,
+                                           prompt_tokens=runner.INPUT_CAP_TOKENS,
+                                           completion_tokens=runner.OUTPUT_CAP_TOKENS)
+        planner = runner.S4BudgetedPlanner(settings, budget)
+        planner.case_deadline = 0
+        with patch("insightpilot.planner.OpenAICompatiblePlanner._complete", autospec=True) as request:
+            with self.assertRaisesRegex(PlanError, "wall timeout"):
+                planner._complete("synthetic", [], [])
+        request.assert_not_called()
+        self.assertEqual(budget.calls, 0)
+
     def test_five_run_budget_is_shared_by_primary_and_format_repair_requests(self):
         budget = runner.S4EvaluationBudget(cap_usd=runner.peak_reserve_usd(), max_calls=runner.MAX_REQUESTS,
                                            prompt_tokens=runner.INPUT_CAP_TOKENS,
@@ -107,23 +158,75 @@ class S4V3ModelEvalRunnerTests(unittest.TestCase):
         settings = Settings(api_key="unused", base_url="http://127.0.0.1/v1", model="synthetic",
                             timeout_seconds=1, max_completion_tokens=960,
                             database_path=Path(".tmp/s4-v3-30/enterprise-50k-250k.sqlite"))
+        class FakePlanner:
+            def begin_case(self):
+                pass
+
         with tempfile.TemporaryDirectory() as td, patch.object(runner, "InsightPilot", FakeCore):
             out = Path(td) / "aggregate.json"
+            checkpoint = Path(td) / "private-checkpoint.json"
             report = runner.evaluate(
                 runner.ROOT, settings,
                 {"sufficient": True, "available_usd": 1.0}, out,
                 {"remaining_usd": 1.0, "checked_at_utc": fresh},
-                planner_factory=lambda *_args: object(),
+                authorization_id="synthetic-test-approval", checkpoint_path=checkpoint,
+                planner_factory=lambda *_args: FakePlanner(),
             )
             saved = json.loads(out.read_text(encoding="utf-8"))
+            checkpoint_data = json.loads(checkpoint.read_text(encoding="utf-8"))
         self.assertEqual(report["status"], "partial")
         self.assertEqual(report["failure_class"], "RuntimeError")
         self.assertEqual(report["rounds_completed"], 0)
         self.assertEqual(report["actual_requests"], 0)
         self.assertEqual(report["passed_per_round"], [0])
+        self.assertEqual(len(checkpoint_data["case_results"]["0"]), 1)
         self.assertNotIn("cases", saved)
         self.assertNotRegex(json.dumps(saved), r'"question"\s*:')
         self.assertNotRegex(json.dumps(saved), r'"gold"\s*:')
+        self.assertNotIn("fresh_project_ledger_remaining_usd", saved)
+        self.assertNotIn("available_usd", saved["provider_balance"])
+
+    def test_partial_checkpoint_resumes_without_replaying_saved_case(self):
+        calls = {"count": 0, "fail_once": True}
+
+        class FakeCore:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def analyze(self, _question):
+                calls["count"] += 1
+                if calls["fail_once"] and calls["count"] == 2:
+                    raise RuntimeError("synthetic interruption")
+                return {"status": "refused", "reason": "synthetic_test"}
+
+        class FakePlanner:
+            def begin_case(self):
+                pass
+
+        fresh = datetime.now(timezone.utc).isoformat()
+        settings = Settings(api_key="unused", base_url="http://127.0.0.1/v1", model="synthetic",
+                            timeout_seconds=1, max_completion_tokens=960,
+                            database_path=Path(".tmp/s4-v3-30/enterprise-50k-250k.sqlite"))
+        with tempfile.TemporaryDirectory() as td, patch.object(runner, "InsightPilot", FakeCore):
+            root = Path(td)
+            checkpoint = root / "private-checkpoint.json"
+            first = runner.evaluate(runner.ROOT, settings, {"sufficient": True, "available_usd": 1.0},
+                                    root / "partial.json",
+                                    {"remaining_usd": 1.0, "checked_at_utc": fresh},
+                                    authorization_id="same-approval", checkpoint_path=checkpoint,
+                                    planner_factory=lambda *_args: FakePlanner())
+            self.assertEqual(first["status"], "partial")
+            calls_before_resume = calls["count"]
+            calls["fail_once"] = False
+            second = runner.evaluate(runner.ROOT, settings, {"sufficient": True, "available_usd": 1.0},
+                                     root / "resumed.json",
+                                     {"remaining_usd": 1.0, "checked_at_utc": fresh},
+                                     authorization_id="same-approval", checkpoint_path=checkpoint, resume=True,
+                                     planner_factory=lambda *_args: FakePlanner())
+        self.assertEqual(calls_before_resume, 2)
+        self.assertEqual(calls["count"] - calls_before_resume, 149)
+        self.assertEqual(second["status"], "completed")
+        self.assertEqual(second["scored_per_round"], [30, 30, 30, 30, 30])
 
     def test_stale_or_insufficient_ledger_evidence_fails_before_planner(self):
         settings = Settings(api_key="unused", base_url="http://127.0.0.1/v1", model="synthetic",
@@ -135,6 +238,7 @@ class S4V3ModelEvalRunnerTests(unittest.TestCase):
                                 {"sufficient": True, "available_usd": 1.0},
                                 Path(td) / "out.json",
                                 {"remaining_usd": 1.0, "checked_at_utc": "2020-01-01T00:00:00Z"},
+                                authorization_id="unused", checkpoint_path=Path(td) / "checkpoint.json",
                                 planner_factory=lambda *_args: self.fail("planner called"))
         fresh = datetime.now(timezone.utc).isoformat()
         for remaining in (0.35, 5.01, float("nan")):

@@ -13,6 +13,9 @@ import math
 import os
 import sqlite3
 import sys
+import time
+import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -24,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 from insightpilot.agent import InsightPilot
 from insightpilot.config import Settings
 from insightpilot.enterprise_evaluate import BudgetedPlanner, EvaluationBudget
+from insightpilot.planner import PlanError
 from insightpilot.runner import MAX_VM_STEPS, QUERY_TIMEOUT_SECONDS
 from scripts.evaluate_s4_v3_product import _oracle
 
@@ -39,6 +43,9 @@ MAX_ROUNDS = 5
 PEAK_INPUT_USD_PER_MILLION = 0.30
 PEAK_OUTPUT_USD_PER_MILLION = 1.20
 PROJECT_CAP_USD = 5.0
+MAX_CALLS_PER_CASE = 2
+CASE_TIMEOUT_SECONDS = 30.0
+MAX_REQUEST_TIMEOUT_SECONDS = 15.0
 EXPECTED_OUTBOUND_FIELDS = ["question", "candidate_metrics", "allowed_metric_ids"]
 
 
@@ -58,7 +65,9 @@ def _load_freeze(root: Path = ROOT) -> tuple[dict, dict, list[dict], Path, Path,
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     blind_path = root / BLIND.relative_to(ROOT)
     blind_bytes = blind_path.read_bytes()
-    if _sha(blind_path) != manifest.get("blind_sha256") or manifest.get("blind_sha256") != plan.get("blind_sha256"):
+    manifest_sha = _sha(manifest_path)
+    if (plan.get("manifest_sha256") != manifest_sha or _sha(blind_path) != manifest.get("blind_sha256") or
+            manifest.get("blind_sha256") != plan.get("blind_sha256")):
         raise ValueError("S4 blind hash mismatch")
     if (manifest.get("suite_id") != "s4-v3-30" or manifest.get("case_count") != 30 or
             manifest.get("counts") != {"numeric": 15, "ambiguity": 8, "refusal": 7} or
@@ -89,11 +98,15 @@ def _load_freeze(root: Path = ROOT) -> tuple[dict, dict, list[dict], Path, Path,
     if len(labels) != 30 or counts != manifest["counts"] or set(labels) != {c["case_id"] for c in cases}:
         raise ValueError("S4 label map contract mismatch")
     plan_contract = (plan.get("status") == "planning_only_requires_fresh_preflight" and
+                     plan.get("manifest_sha256") == _sha(manifest_path) and
                      plan.get("model_calls") == 0 and plan.get("case_count") == 30 and plan.get("rounds") == 5 and
                      plan.get("max_requests") == MAX_REQUESTS and
                      plan.get("per_request_cap") == {"input_bytes": INPUT_CAP_BYTES,
                          "input_tokens_assumed_max": INPUT_CAP_TOKENS,
                          "completion_tokens": OUTPUT_CAP_TOKENS} and
+                     plan.get("request_policy") == {"max_calls_per_case": MAX_CALLS_PER_CASE,
+                         "max_wall_seconds_per_case": CASE_TIMEOUT_SECONDS,
+                         "max_seconds_per_request": MAX_REQUEST_TIMEOUT_SECONDS} and
                      abs(float(plan.get("peak_reserve_usd", -1)) - peak_reserve_usd()) < 1e-9 and
                      plan.get("project_cap_usd") == PROJECT_CAP_USD and
                      plan.get("pricing_usd_per_million") == {"input_peak": PEAK_INPUT_USD_PER_MILLION,
@@ -147,9 +160,11 @@ def _settings_from_environment() -> Settings:
     if missing:
         raise ValueError("missing model configuration in process environment")
     try:
-        timeout = float(os.environ.get("LLM_TIMEOUT_SECONDS", "30"))
+        timeout = float(os.environ.get("LLM_TIMEOUT_SECONDS", str(MAX_REQUEST_TIMEOUT_SECONDS)))
     except ValueError:
         raise ValueError("invalid timeout setting") from None
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("invalid timeout setting")
     return Settings(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"].rstrip("/"),
                     model=os.environ["LLM_MODEL"], timeout_seconds=timeout,
                     max_completion_tokens=OUTPUT_CAP_TOKENS, database_path=ROOT / ".tmp/s4-v3-30/enterprise-50k-250k.sqlite")
@@ -159,18 +174,108 @@ class S4BudgetedPlanner(BudgetedPlanner):
     def __init__(self, settings: Settings, budget: EvaluationBudget):
         super().__init__(settings, budget)
         self.max_prompt_bytes_per_call = INPUT_CAP_BYTES
+        self.case_deadline = 0.0
+        self.case_calls = 0
+
+    def begin_case(self) -> None:
+        self.case_deadline = time.monotonic() + CASE_TIMEOUT_SECONDS
+        self.case_calls = 0
+
+    def _complete(self, question: str, candidates: list[str], allowed_metric_ids: list[str]) -> dict:
+        if self.case_calls >= MAX_CALLS_PER_CASE:
+            raise PlanError("S4 per-case model request budget exhausted")
+        remaining = self.case_deadline - time.monotonic()
+        if remaining <= 0:
+            raise PlanError("S4 per-case wall timeout exceeded")
+        self.case_calls += 1
+        original_settings = self.settings
+        self.settings = replace(original_settings,
+                                timeout_seconds=min(original_settings.timeout_seconds,
+                                                    MAX_REQUEST_TIMEOUT_SECONDS, remaining))
+        try:
+            return super()._complete(question, candidates, allowed_metric_ids)
+        finally:
+            self.settings = original_settings
 
 
 class S4EvaluationBudget(EvaluationBudget):
     """Use decimal request accounting so all 150 reserved slots fit exactly."""
+
+    def __init__(self, *, cap_usd: float, max_calls: int, prompt_tokens: int,
+                 completion_tokens: int, reserved_calls: int = 0,
+                 reservation_hook=None, usage_hook=None):
+        super().__init__(cap_usd, max_calls, prompt_tokens, completion_tokens)
+        self.reservation_hook = reservation_hook
+        self.usage_hook = usage_hook
+        self.calls = reserved_calls
+        self.reserved_usd = float(Decimal(str(self.per_call_usd)) * reserved_calls)
+        # Count every persisted reservation at worst-case price across a crash.
+        self.estimated_usd = self.reserved_usd
 
     def reserve(self) -> None:
         next_calls = self.calls + 1
         next_reserve = Decimal(str(self.per_call_usd)) * next_calls
         if next_calls > MAX_REQUESTS or next_reserve > Decimal(str(self.cap_usd)):
             raise RuntimeError("S4 model request budget exhausted before request")
+        if self.reservation_hook:
+            self.reservation_hook(next_calls)
         self.calls = next_calls
         self.reserved_usd = float(next_reserve)
+
+    def record(self, usage: dict | None) -> None:
+        super().record(usage)
+        if self.usage_hook:
+            self.usage_hook(self.calls, self.estimated_usd)
+
+
+def _write_checkpoint(path: Path, checkpoint: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
+    payload = dict(checkpoint)
+    payload.pop("checkpoint_sha256", None)
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    payload["checkpoint_sha256"] = hashlib.sha256(canonical).hexdigest()
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+                         encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _checkpoint_contract(manifest: dict, manifest_path: Path, authorization_id: str) -> dict:
+    return {"schema_version": 1, "suite_id": manifest["suite_id"],
+            "authorization_sha256": hashlib.sha256(authorization_id.encode("utf-8")).hexdigest(),
+            "manifest_sha256": _sha(manifest_path),
+            "blind_sha256": manifest["blind_sha256"], "gold_sha256": manifest["gold_sha256"],
+            "database_sha256": manifest["database_sha256"]}
+
+
+def _load_checkpoint(path: Path, contract: dict, case_ids: set[str], *, resume: bool) -> dict:
+    if not path.exists():
+        if resume:
+            raise ValueError("resume checkpoint missing")
+        return {**contract, "reserved_calls": 0, "estimated_usd": 0.0, "case_results": {}}
+    if not resume:
+        raise ValueError("checkpoint exists; use --resume or choose a new checkpoint path")
+    checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    stored_digest = checkpoint.pop("checkpoint_sha256", None)
+    canonical = json.dumps(checkpoint, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if stored_digest != hashlib.sha256(canonical).hexdigest():
+        raise ValueError("resume checkpoint digest invalid")
+    checkpoint["checkpoint_sha256"] = stored_digest
+    if any(checkpoint.get(key) != value for key, value in contract.items()):
+        raise ValueError("resume checkpoint frozen identity or authorization mismatch")
+    reserved = checkpoint.get("reserved_calls")
+    results = checkpoint.get("case_results")
+    if (not isinstance(reserved, int) or reserved < 0 or reserved > MAX_REQUESTS or
+            not isinstance(results, dict)):
+        raise ValueError("resume checkpoint shape invalid")
+    for round_key, round_results in results.items():
+        if (round_key not in {str(i) for i in range(MAX_ROUNDS)} or not isinstance(round_results, dict) or
+                not set(round_results) <= case_ids or not all(isinstance(row, dict) for row in round_results.values())):
+            raise ValueError("resume checkpoint case map invalid")
+    for index in range(1, MAX_ROUNDS):
+        if str(index) in results and len(results.get(str(index - 1), {})) != len(case_ids):
+            raise ValueError("resume checkpoint rounds are not sequential")
+    return checkpoint
 
 
 def _validate_fresh_ledger_evidence(evidence: dict) -> float:
@@ -239,6 +344,9 @@ def _public_report(plan: dict, manifest: dict, manifest_path: Path, blind_path: 
             "input_fields": EXPECTED_OUTBOUND_FIELDS,
             "excluded_from_outbound": ["gold", "database_rows", "SQL", "query_results", "API key"],
             "gold_access": "hash checked before requests; contents opened by local scorer after all responses",
+            "request_limits": {"max_calls_per_case": MAX_CALLS_PER_CASE,
+                               "max_wall_seconds_per_case": CASE_TIMEOUT_SECONDS,
+                               "max_seconds_per_request": MAX_REQUEST_TIMEOUT_SECONDS},
             "query_limits": {"timeout_seconds": QUERY_TIMEOUT_SECONDS, "max_vm_steps": MAX_VM_STEPS},
             "passed_per_round": passed or [], "scored_per_round": [], "failure_class": failure_class,
             "model_calls": calls, "runner_source_sha256": _sha(Path(__file__))}
@@ -268,11 +376,29 @@ def sanitized_preflight_contract(report: dict) -> dict:
             "outbound_user_fields": EXPECTED_OUTBOUND_FIELDS,
             "excluded_from_outbound": ["gold", "database_rows", "SQL", "query_results", "API key"],
             "gold_access": "hash checked before requests; contents opened by local scorer after all responses",
+            "request_limits": {"max_calls_per_case": MAX_CALLS_PER_CASE,
+                               "max_wall_seconds_per_case": CASE_TIMEOUT_SECONDS,
+                               "max_seconds_per_request": MAX_REQUEST_TIMEOUT_SECONDS},
             "model_calls": 0, "runner_source_sha256": report["runner_source_sha256"]}
 
 
+def sanitized_run_report(report: dict) -> dict:
+    """Remove balance and ledger amounts while retaining pass/fail budget evidence."""
+    safe = dict(report)
+    safe["ledger_snapshot"] = {"cap_usd": PROJECT_CAP_USD,
+                               "freshness": "current evidence supplied and checked"}
+    balance = report.get("provider_balance") or {}
+    safe["provider_balance"] = {"checked_at_utc": balance.get("checked_at_utc"),
+                                "sufficient": balance.get("sufficient") is True,
+                                "required_usd": peak_reserve_usd()}
+    safe["project_ledger_reserve_satisfied"] = True
+    safe.pop("fresh_project_ledger_remaining_usd", None)
+    return safe
+
+
 def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
-             ledger_evidence: dict,
+             ledger_evidence: dict, *, authorization_id: str,
+             checkpoint_path: Path, resume: bool = False,
              planner_factory=S4BudgetedPlanner) -> dict:
     """Execute only when called explicitly; reports aggregate counts, never case payloads."""
     plan, manifest, cases, gold_path, database, labels_path = _load_freeze(root)
@@ -282,33 +408,64 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
     fresh_remaining = _validate_fresh_ledger_evidence(ledger_evidence)
     if not balance.get("sufficient") or float(balance.get("available_usd", 0)) < peak_reserve_usd():
         raise ValueError("fresh provider balance does not cover frozen reserve")
+    if output.exists():
+        raise FileExistsError("refusing to overwrite evaluation report")
     settings = Settings(settings.api_key, settings.base_url, settings.model, settings.timeout_seconds,
                         OUTPUT_CAP_TOKENS, database)
     labels = json.loads(labels_path.read_text(encoding="utf-8"))
+
+    case_ids = {case["case_id"] for case in cases}
+    checkpoint_contract = _checkpoint_contract(manifest, manifest_path, authorization_id)
+    checkpoint = _load_checkpoint(checkpoint_path, checkpoint_contract, case_ids, resume=resume)
+    if not checkpoint_path.exists():
+        _write_checkpoint(checkpoint_path, checkpoint)
+
+    def persist_reservation(calls: int) -> None:
+        checkpoint["reserved_calls"] = calls
+        per_call = (INPUT_CAP_TOKENS * PEAK_INPUT_USD_PER_MILLION +
+                    OUTPUT_CAP_TOKENS * PEAK_OUTPUT_USD_PER_MILLION) / 1_000_000
+        checkpoint["estimated_usd"] = round(calls * per_call, 8)
+        _write_checkpoint(checkpoint_path, checkpoint)
+
+    def persist_usage(calls: int, estimated: float) -> None:
+        checkpoint["reserved_calls"] = calls
+        checkpoint["estimated_usd"] = round(max(estimated, checkpoint.get("estimated_usd", 0.0)), 8)
+        _write_checkpoint(checkpoint_path, checkpoint)
+
     budget = S4EvaluationBudget(cap_usd=peak_reserve_usd(), max_calls=MAX_REQUESTS,
-                                prompt_tokens=INPUT_CAP_TOKENS, completion_tokens=OUTPUT_CAP_TOKENS)
-    answers = []
+                                prompt_tokens=INPUT_CAP_TOKENS, completion_tokens=OUTPUT_CAP_TOKENS,
+                                reserved_calls=checkpoint["reserved_calls"],
+                                reservation_hook=persist_reservation, usage_hook=persist_usage)
     passed_per_round = []
     scored_per_round = []
     completed_rounds = 0
     failure_class = None
-    partial_round = None
-    for _round in range(MAX_ROUNDS):
-        round_answers = []
+    for round_index in range(MAX_ROUNDS):
+        round_results = checkpoint["case_results"].setdefault(str(round_index), {})
         try:
             for case in cases:
+                if case["case_id"] in round_results:
+                    continue
                 if budget.calls >= MAX_REQUESTS:
                     raise RuntimeError("S4 model request budget exhausted")
                 planner = planner_factory(settings, budget)
+                if hasattr(planner, "begin_case"):
+                    planner.begin_case()
                 result = InsightPilot(planner, database, tracer=None).analyze(case["question"])
-                round_answers.append((case["case_id"], result))
+                round_results[case["case_id"]] = result
+                _write_checkpoint(checkpoint_path, checkpoint)
         except Exception as exc:  # Keep an aggregate failure artifact; never serialize response bodies.
-            partial_round = round_answers
             failure_class = type(exc).__name__
             break
-        answers.append(round_answers)
-        completed_rounds += 1
-    all_answers = answers + ([partial_round] if partial_round is not None else [])
+        if len(round_results) == len(cases):
+            completed_rounds += 1
+    all_answers = []
+    for round_index in range(MAX_ROUNDS):
+        round_results = checkpoint["case_results"].get(str(round_index), {})
+        answer_round = [(case["case_id"], round_results[case["case_id"]])
+                        for case in cases if case["case_id"] in round_results]
+        if answer_round:
+            all_answers.append(answer_round)
     # Gold is opened only after all attempted model responses have ended.
     if any(all_answers):
         if _sha(gold_path) != manifest["gold_sha256"]:
@@ -317,6 +474,10 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
         else:
             gold_rows = json.loads(gold_path.read_text(encoding="utf-8"))
             specs = {row["case_id"]: row for row in gold_rows}
+            numeric_ids = {case["case_id"] for case in cases if labels[case["case_id"]] == "numeric"}
+            if len(gold_rows) != 15 or set(specs) != numeric_ids:
+                failure_class = "FrozenGoldCaseMapMismatch"
+                all_answers = []
             for answer_round in all_answers:
                 scored = []
                 try:
@@ -334,16 +495,15 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
     _, current_manifest, _, _, _, _ = _load_freeze(root)
     if any(current_manifest[key] != value for key, value in expected_artifacts.items()):
         failure_class = "frozen_artifact_changed_during_run"
-    status = "completed" if failure_class is None else "partial"
+    status = "completed" if failure_class is None and completed_rounds == MAX_ROUNDS else "partial"
     report = _public_report(plan, manifest, manifest_path, blind_path, ledger, status=status,
                             calls=budget.calls, completed_rounds=completed_rounds,
                             passed=passed_per_round, balance=balance, failure_class=failure_class)
     report["fresh_project_ledger_remaining_usd"] = round(fresh_remaining, 8)
     report["scored_per_round"] = scored_per_round
     report["peak_list_price_estimate_usd"] = round(budget.estimated_usd, 8)
+    report = sanitized_run_report(report)
     output.parent.mkdir(parents=True, exist_ok=True)
-    if output.exists():
-        raise FileExistsError("refusing to overwrite evaluation report")
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return report
 
@@ -357,12 +517,16 @@ def main() -> int:
     parser.add_argument("--ledger-remaining-usd", type=float,
                         help="fresh sanitized project-ledger remainder supplied by trusted operator")
     parser.add_argument("--ledger-checked-at-utc", help="timestamp for supplied ledger remainder")
+    parser.add_argument("--checkpoint", type=Path, help="private .tmp checkpoint for resumable run")
+    parser.add_argument("--resume", action="store_true", help="resume matching private checkpoint")
     parser.add_argument("--output", type=Path, default=Path(".tmp/s4-v3-model-eval-dry-run.json"))
     args = parser.parse_args()
     if args.execute and not args.authorization_id:
         parser.error("--execute requires --authorization-id")
-    if args.authorization_id is not None and not args.authorization_id.strip():
-        parser.error("--authorization-id cannot be empty")
+    if args.authorization_id is not None and (not args.authorization_id.strip() or len(args.authorization_id) > 128):
+        parser.error("--authorization-id must contain 1-128 characters")
+    if args.resume and not args.execute:
+        parser.error("--resume requires --execute")
     if args.execute:
         if args.ledger_remaining_usd is None or not args.ledger_checked_at_utc:
             parser.error("--execute requires fresh --ledger-remaining-usd and --ledger-checked-at-utc")
@@ -373,7 +537,13 @@ def main() -> int:
         balance = _provider_balance(settings, peak_reserve_usd())
         if not balance["sufficient"]:
             raise SystemExit("provider balance below reserve; no model request sent")
-        report = evaluate(ROOT, settings, balance, _cli_output_path(ROOT, args.output), ledger_evidence)
+        checkpoint_default = Path(".tmp") / ("s4-v3-model-eval-" +
+                             hashlib.sha256(args.authorization_id.encode("utf-8")).hexdigest()[:12] +
+                             ".checkpoint.json")
+        checkpoint_path = _cli_output_path(ROOT, args.checkpoint or checkpoint_default)
+        report = evaluate(ROOT, settings, balance, _cli_output_path(ROOT, args.output), ledger_evidence,
+                          authorization_id=args.authorization_id, checkpoint_path=checkpoint_path,
+                          resume=args.resume)
     else:
         report = preflight(ROOT)
         if args.check_balance:

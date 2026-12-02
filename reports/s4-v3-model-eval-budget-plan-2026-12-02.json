@@ -2,6 +2,7 @@
   "schema_version": 1,
   "suite_id": "s4-v3-30",
   "status": "planning_only_requires_fresh_preflight",
+  "manifest_sha256": "dd64da4dfcbdea2f69a58e6174bab5f614a21fa759e0798f5fed3dd695a6c1d7",
   "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
   "case_count": 30,
   "counts": {
@@ -15,6 +16,11 @@
     "input_bytes": 4000,
     "input_tokens_assumed_max": 4000,
     "completion_tokens": 960
+  },
+  "request_policy": {
+    "max_calls_per_case": 2,
+    "max_wall_seconds_per_case": 30,
+    "max_seconds_per_request": 15
   },
   "pricing_usd_per_million": {
     "input_peak": 0.3,
