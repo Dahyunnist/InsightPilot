@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "suite_id": "s4-v3-30",
+  "status": "planning_only_requires_fresh_preflight",
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "case_count": 30,
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "rounds": 5,
+  "max_requests": 150,
+  "per_request_cap": {
+    "input_bytes": 4000,
+    "input_tokens_assumed_max": 4000,
+    "completion_tokens": 960
+  },
+  "pricing_usd_per_million": {
+    "input_peak": 0.3,
+    "output_peak": 1.2,
+    "source": "https://api-docs.deepseek.com/quick_start/pricing/"
+  },
+  "peak_reserve_usd": 0.3528,
+  "project_cap_usd": 5.0,
+  "assumptions": [
+    "字节上限按相同数量的输入 token 保守估算",
+    "所有输入按峰值未命中价格",
+    "未计重试；执行前需把重试纳入硬请求上限"
+  ],
+  "model_calls": 0,
+  "authorization": "旧 22 题授权不覆盖新 30 题乘 5 轮；须重新批准并在当次预检累计账本与供应商余额",
+  "remaining_cap_after_reserve_usd": null,
+  "remaining_cap_status": "not_calculated_current_ledger_not_deducted",
+  "preflight_requirement": "执行前核对当前累计账本、供应商余额及重试预留"
+}

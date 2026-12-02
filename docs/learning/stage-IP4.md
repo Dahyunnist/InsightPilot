@@ -143,3 +143,6 @@ IP-1/IP-3 宿主入口 `scripts/run_ip1_ip3_host_validation.ps1` 的 Docker 前�
 `payload_sha256` 现在要求 64 位小写 SHA-256，并与本次 canonical sanitized payload 重算值一致。伪造、截断和非十六进制 digest 均 fail closed。该 digest 只校验离线记录，不证明服务端网络收发；runner 没有网络调用，OS 层出站仍未隔离。定向用例 1 项通过；只读 lock，没有打开候选 gold。
 
 补充 API 修复：canonical digest 同时固定在 offline lock 中，`verify_result()` 与 `write_result()` 都必须匹配该值；`run_offline()` 重算当前 sanitized payload 并先与 lock 对照。完整 v14 离线相关测试组 22 passed、1 skipped。测试使用临时合成 fixture；没有读取外部候选 gold 或发起网络/模型请求。旧预检 JSON 保留原样，其 source hash 对应旧代码，不冒充当前 lock 下的新验收结果。
+
+
+IP-4 新 30 题×5 轮模型评测仅有离线预算计划，峰值请求预留为 .3528；输入按 4,000 bytes 保守折算 4,000 tokens，输出上限 960 tokens，采用 DeepSeek Flash 峰价。该数值是规划上界，不是当前余额或 cap 余量；余量置 null，执行前需核对当前累计账本、供应商余额及重试预留。旧 22 题授权不覆盖新评测；当前模型调用为 0。计划仅保存冻结哈希和聚合预算，不含题面或 gold。详见 [预算计划](../reports/s4-v3-model-eval-budget-plan-2026-12-02.json)。
