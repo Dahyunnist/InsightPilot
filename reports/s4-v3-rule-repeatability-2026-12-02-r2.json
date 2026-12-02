@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "suite_id": "s4-v3-30",
+  "evidence_kind": "deterministic_ruleplanner_repeatability",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "case_count": 30,
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "runs": [
+    {
+      "run": 1,
+      "passed": 30,
+      "numeric_oracle_passed": 15,
+      "p95_ms": 23.172
+    },
+    {
+      "run": 2,
+      "passed": 30,
+      "numeric_oracle_passed": 15,
+      "p95_ms": 24.569
+    },
+    {
+      "run": 3,
+      "passed": 30,
+      "numeric_oracle_passed": 15,
+      "p95_ms": 22.603
+    },
+    {
+      "run": 4,
+      "passed": 30,
+      "numeric_oracle_passed": 15,
+      "p95_ms": 23.382
+    },
+    {
+      "run": 5,
+      "passed": 30,
+      "numeric_oracle_passed": 15,
+      "p95_ms": 22.405
+    }
+  ],
+  "runner_source_sha256": "a2513a3c7b846eb97b87440c606174a988e438c377acf83139f77908f27b3c9c",
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "limits": {
+    "timeout_seconds": 2,
+    "vm_steps": 250000
+  },
+  "limitations": [
+    "同一冻结合成数据与题集；五轮不是独立样本。",
+    "RulePlanner 合成结果，不代表模型准确率或生产 SLA。",
+    "VM 计数按 1000 步采样。"
+  ]
+}
