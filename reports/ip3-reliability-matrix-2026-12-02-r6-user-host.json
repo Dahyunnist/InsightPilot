@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "suite": "IP-3 synthetic reliability host matrix",
+  "status": "passed_as_reported_by_user_host",
+  "evidence_source": "user_host_output",
+  "source_identity": {"git_sha": "489d5f676c13f9f53f7182db0e1e68ae8fc1e711"},
+  "data_scope": {"synthetic_only": true, "external_model_calls": 0, "external_api_calls": 0, "planner": "fixed local synthetic planner"},
+  "http_concurrency": [
+    {"concurrency": 1, "success_count": 1, "http_429_count": 0, "http_503_count": 0},
+    {"concurrency": 5, "success_count": 5, "http_429_count": 0, "http_503_count": 0},
+    {"concurrency": 20, "success_count": 8, "http_429_count": 12, "http_429_reason": "concurrency_limit", "http_503_count": 0, "request_id_match_count": 20}
+  ],
+  "checks": {"idempotency": "passed", "cancellation_replay_terminal": "passed", "postgres_outage_recovery": "passed", "process_restart": "passed"},
+  "cleanup": {"status": "passed_as_reported_by_user_host", "dedicated_projects": 3, "remaining_containers": 0, "remaining_networks": 0, "volumes_deleted": false},
+  "limitations": ["单次用户宿主合成矩阵；artifact未在本工作树独立复核。", "固定planner，不测模型质量。", "20并发的12个429为预期限流。", "不代表生产SLA或持续吞吐。"]
+}
