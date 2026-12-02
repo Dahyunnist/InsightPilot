@@ -37,11 +37,33 @@ def reproduce() -> dict:
                                  row["oracle_passed"], row["passed"])
                 for row in report["cases"]
             })
+            cases = report["cases"]
+            if max(row["vm_instructions_at_1000_step_intervals"] for row in cases) > \
+                    query_limits["effective_enterprise_vm_steps"]:
+                raise ValueError("S4 case exceeded the configured VM instruction budget")
+            status_counts = {status: sum(row["status"] == status for row in cases)
+                             for status in ("answered", "clarify", "refused", "failed")}
             run_reports.append({
                 "run": index + 1,
                 "passed": report["passed"],
+                "status_counts": status_counts,
                 "numeric_oracle_passed": report["numeric_oracle_passed"],
                 "p95_ms": report["latency_ms"]["p95_nearest_rank"],
+                "max_latency_ms": report["latency_ms"]["max"],
+                "latency_scope": "full local analysis call; SQL timeout is enforced separately",
+                "query_count": sum(row["vm_instructions_at_1000_step_intervals"] > 0 for row in cases),
+                "max_vm_steps_lower_bound": max(
+                    row["vm_instructions_at_1000_step_intervals"] for row in cases
+                ),
+                "timeout_interceptions": sum(
+                    (row.get("failure_detail") or {}).get("exception_class") == "QueryTimeoutError"
+                    for row in cases
+                ),
+                "vm_budget_interceptions": sum(
+                    (row.get("failure_detail") or {}).get("exception_class") == "QueryBudgetError"
+                    for row in cases
+                ),
+                "failed_cases": sum(not row["passed"] for row in cases),
             })
             serialized = output.read_text(encoding="utf-8")
             if '"cases"' in serialized or any(
@@ -49,8 +71,7 @@ def reproduce() -> dict:
                 for field in ("question", "gold", "sql", "rows", "failure_detail")
             ):
                 raise ValueError("aggregate report contains per-case or private fields")
-        if not all(outcome == outcomes[0] for outcome in outcomes[1:]):
-            raise ValueError("five RulePlanner runs produced different case outcomes")
+        stable_outcomes = all(outcome == outcomes[0] for outcome in outcomes[1:])
         runner_hash = hashlib.sha256(
             (ROOT / "scripts/evaluate_s4_v3_product.py").read_bytes()
         ).hexdigest()
@@ -76,7 +97,7 @@ def reproduce() -> dict:
                 "quality": data_quality["quality"],
             },
             "runs": run_reports,
-            "all_runs_same_case_outcomes": True,
+            "all_runs_same_case_outcomes": stable_outcomes,
             "runner_source_sha256": runner_hash,
             "reproducer_source_sha256": reproducer_hash,
             "freezer_source_sha256": freezer_hash,

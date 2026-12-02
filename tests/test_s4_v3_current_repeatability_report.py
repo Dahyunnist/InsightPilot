@@ -34,6 +34,19 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
         self.assertEqual(len(report["runs"]), 5)
         self.assertTrue(all(row["passed"] == 30 and row["numeric_oracle_passed"] == 15
                             for row in report["runs"]))
+        self.assertTrue(all(row["failed_cases"] == 0 and row["status_counts"] == {
+            "answered": 15, "clarify": 8, "refused": 7, "failed": 0,
+        } for row in report["runs"]))
+        self.assertTrue(all(row["query_count"] == 15 and
+                            row["max_latency_ms"] > 0 and
+                            row["max_vm_steps_lower_bound"] > 0 and
+                            row["max_vm_steps_lower_bound"] <= 250_000 and
+                            row["timeout_interceptions"] == 0 and
+                            row["vm_budget_interceptions"] == 0
+                            for row in report["runs"]))
+        self.assertTrue(all(row["latency_scope"] ==
+                            "full local analysis call; SQL timeout is enforced separately"
+                            for row in report["runs"]))
         for key, source in (
             ("runner_source_sha256", ROOT / "scripts/evaluate_s4_v3_product.py"),
             ("reproducer_source_sha256", ROOT / "scripts/reproduce_s4_v3_rule.py"),
