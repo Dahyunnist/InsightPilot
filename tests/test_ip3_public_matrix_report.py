@@ -4,21 +4,24 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT = ROOT / "reports" / "ip3-reliability-matrix-2026-12-02-r3.json"
+REPORT = ROOT / "reports" / "ip3-reliability-matrix-2026-12-02-r4.json"
 
 
 def test_ip3_public_matrix_report_is_synthetic_source_bound_and_sanitized():
     report = json.loads(REPORT.read_text(encoding="utf-8"))
 
     assert report["status"] == "passed"
-    assert report["source_identity"]["git_sha"] == "f942e86b9c9e0b3fa4c4677b7e522e708c987784"
+    assert report["source_identity"]["git_sha"] == "c5111dbe981ae4a273bac52d118bc75399162080"
     assert report["data_scope"]["synthetic_only"] is True
     assert report["data_scope"]["external_model_calls"] == 0
     assert report["data_scope"]["external_api_calls"] == 0
     assert [row["concurrency"] for row in report["http_concurrency"]] == [1, 5, 20]
     assert [(row["success_count"], row["http_429_count"], row["http_503_count"])
             for row in report["http_concurrency"]] == [(1, 0, 0), (5, 0, 0), (8, 12, 0)]
+    assert [row["p95_ms"] for row in report["http_concurrency"]] == [190.65, 236.568, 239.05]
+    assert [row["request_id_match_count"] for row in report["http_concurrency"]] == [1, 5, 20]
     assert report["cancellation"]["final_status"] == "cancelled"
+    assert report["cancellation"]["final_terminal_observed"] is True
     assert report["postgres_service_recovery"]["outage_planner_invoked"] is False
     assert report["process_restart"]["persisted_status_after_restart"] == "interrupted"
     assert report["cleanup"]["status"] == "passed"
