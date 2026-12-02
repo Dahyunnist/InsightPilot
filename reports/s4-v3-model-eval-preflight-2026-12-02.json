@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "suite_id": "s4-v3-30",
+  "status": "blocked_fresh_balance_and_authorization_required",
+  "manifest_sha256": "dd64da4dfcbdea2f69a58e6174bab5f614a21fa759e0798f5fed3dd695a6c1d7",
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "rounds_planned": 5,
+  "maximum_requests": 150,
+  "actual_requests": 0,
+  "request_caps": {
+    "input_bytes": 4000,
+    "input_tokens_assumed_max": 4000,
+    "completion_tokens": 960
+  },
+  "peak_reserve_usd": 0.3528,
+  "project_cap_usd": 5.0,
+  "ledger_freshness": "unknown_timestamp_not_verified_for_execution",
+  "provider_balance": "not_checked",
+  "authorization": "not_granted_for_new_30x5_run",
+  "outbound_user_fields": [
+    "question",
+    "candidate_metrics",
+    "allowed_metric_ids"
+  ],
+  "excluded_from_outbound": [
+    "gold",
+    "database_rows",
+    "SQL",
+    "query_results",
+    "API key"
+  ],
+  "gold_access": "hash checked before requests; contents opened by local scorer after all responses",
+  "model_calls": 0,
+  "runner_source_sha256": "b8dfbea2f307c94e5b99c3533896ea82c021c5d7f856f20c5938da2b69e0b690"
+}

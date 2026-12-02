@@ -102,4 +102,4 @@ IP-3 有两次宿主矩阵记录。自动化报告绑定代码提交 `7b35444`�
 S4 v3 五轮确定性重复基线：每轮 30/30、数值 oracle 15/15；P95（ms）为 23.172, 24.569, 22.603, 23.382, 22.405。同一合成集重复运行不构成模型能力或生产 SLA 证据。详见 [五轮聚合报告](reports/s4-v3-rule-repeatability-2026-12-02.json)。
 
 
-IP-4 新 30 题×5 轮模型评测尚未执行。离线峰值预留估算为 $0.3528；当前 cap 余量未计算，须在执行前核对新鲜账本和供应商余额。旧 22 题授权不覆盖新评测。详见 [预算计划](reports/s4-v3-model-eval-budget-plan-2026-12-02.json)。
+IP-4 新 30 题×5 轮模型评测尚未执行。专用 runner 的脱敏零调用预检见[摘要](reports/s4-v3-model-eval-preflight-2026-12-02.json)；本机完整预检输出在 `.tmp/`。最多 150 次请求、每次输入 4,000 bytes/按 4,000 tokens 估算、输出 960 tokens，峰值预留 $0.3528。runner 只允许 `question`、`candidate_metrics`、`allowed_metric_ids` 出站；gold 留本地，在全部回答结束后评分。账本快照无时间戳，实时供应商余额未查；执行还需新鲜账本余量、实时余额覆盖预留和本次 30×5 明确授权。旧 22 题授权不覆盖新评测。详见 [预算计划](reports/s4-v3-model-eval-budget-plan-2026-12-02.json) 与 [runner](scripts/run_s4_v3_model_eval.py)。
