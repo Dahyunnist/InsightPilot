@@ -9,9 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.evaluate_s4_v3_product import run
-from scripts.freeze_s4_v3 import freeze
+from scripts.freeze_s4_v3 import DATES, NUMERIC, freeze
 from insightpilot.planner import QueryPlan
 from insightpilot.rule_baseline import RulePlanner
+from insightpilot.metrics import METRICS
 
 
 class RejectUnauthorizedMetricPlanner:
@@ -80,6 +81,18 @@ class S4V3EndToEndContractTests(unittest.TestCase):
         public = output.read_text(encoding="utf-8")
         self.assertNotRegex(public, r'"(?:cases|question|gold|sql|rows|failure_detail)"\s*:')
 
+    def test_numeric_specs_use_catalog_metrics_valid_slices_and_effective_windows(self):
+        self.assertEqual({metric: sum(spec[1] == metric for spec in NUMERIC)
+                          for metric in {spec[1] for spec in NUMERIC}},
+                         {"approved_refund_order_rate": 8, "approved_refund_amount_rate": 7})
+        for index, (_case, metric_id, dimension, _region) in enumerate(NUMERIC):
+            with self.subTest(metric=metric_id, dimension=dimension):
+                metric = METRICS[metric_id]
+                start, end = DATES[index]
+                self.assertIn(dimension, metric.valid_dimensions)
+                self.assertGreaterEqual(start, metric.effective_from)
+                self.assertLess(start, end)
+
     def test_each_frozen_artifact_hash_drift_fails_closed(self):
         artifacts = (
             (self.root / "evals/s4-v3-30-blind.jsonl", "blind_sha256"),
@@ -125,11 +138,15 @@ class S4V3EndToEndContractTests(unittest.TestCase):
         self.assertEqual(result["model_calls"], 0)
 
     def test_readme_documents_five_p95_values_and_safe_command(self):
+        report_path = Path(__file__).resolve().parents[1] / "reports/s4-v3-rule-repeatability-2026-12-02-r3.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        expected = ", ".join(str(row["p95_ms"]) for row in report["runs"])
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
         stage = (Path(__file__).resolve().parents[1] / "docs/learning/stage-S4-v3.md").read_text(encoding="utf-8")
-        expected = "23.172, 24.569, 22.603, 23.382, 22.405"
         self.assertIn(expected, readme)
         self.assertIn(expected, stage)
+        self.assertIn("reports/s4-v3-rule-repeatability-2026-12-02-r3.json", readme)
+        self.assertIn("reports/s4-v3-rule-repeatability-2026-12-02-r3.json", stage)
         self.assertIn("python scripts/reproduce_s4_v3_rule.py", readme)
         self.assertIn("python scripts/reproduce_s4_v3_rule.py", stage)
 

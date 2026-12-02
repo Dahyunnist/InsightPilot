@@ -1,4 +1,3 @@
-import hashlib
 import json
 import re
 import unittest
@@ -17,8 +16,8 @@ class S4V3RepeatabilityR2Tests(unittest.TestCase):
         self.assertTrue(all(row["passed"] == 30 and row["numeric_oracle_passed"] == 15
                             for row in report["runs"]))
         self.assertEqual(report["model_calls"], 0)
-        self.assertEqual(report["runner_source_sha256"], hashlib.sha256(
-            (ROOT / "scripts/evaluate_s4_v3_product.py").read_bytes()).hexdigest())
+        self.assertEqual(report["runner_source_sha256"],
+                         "a2513a3c7b846eb97b87440c606174a988e438c377acf83139f77908f27b3c9c")
         for key in ("blind_sha256", "gold_sha256", "database_sha256", "database_fingerprint"):
             self.assertRegex(report[key], r"^[0-9a-f]{64}$")
         raw = REPORT_PATH.read_text(encoding="utf-8")

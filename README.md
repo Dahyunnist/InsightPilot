@@ -76,7 +76,7 @@ IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数�
 
 历史 `evals/enterprise-blind-v1.jsonl` 只有 3 道题，结果保留供审计，不作为泛化证据。S10 新增 11 道未运行过模型的 `enterprise-blind-v2`，gold 由独立 Python 逻辑生成，题集 manifest 记录哈希和精确题泄漏检查。评测报告与边界见 [S10 学习记录](docs/learning/stage-S10.md)。
 
-2026-12 新增 S4 v3 本地确定性回归：冻结 30 道合成题（15 道数值、8 道澄清、7 道拒答），数值题用独立只读 SQL oracle；50,000 单样本上当前结果 30/30，数值口径 15/15。最新本机运行 P95 为 17.71 ms、单题最高 171,000 VM 步；硬上限 250,000 步、超时 2 秒。结果是 RulePlanner 与 SQLite 的合成基准，不是模型准确率、盲测或生产性能。题目与哈希见 [S4 v3 manifest](evals/s4-v3-30-manifest.json)，逐题结果见 [S4 v3 报告](docs/learning/s4-v3-rule-report-2026-12-01.json)。
+2026-12 新增 S4 v3 本地确定性回归：冻结 30 道合成题（15 道数值、8 道澄清、7 道拒答），数值题用独立只读 SQL oracle；50,000 单样本上当前结果 30/30，数值口径 15/15。2026-12-01 单次历史 P95 为 17.71 ms、单题最高 171,000 VM 步；最新五轮实测和源码绑定见 [r3 报告](reports/s4-v3-rule-repeatability-2026-12-02-r3.json)。硬上限 250,000 步、超时 2 秒。结果是 RulePlanner 与 SQLite 的合成基准，不是模型准确率、盲测或生产性能。题目与哈希见 [S4 v3 manifest](evals/s4-v3-30-manifest.json)，逐题结果见 [S4 v3 报告](docs/learning/s4-v3-rule-report-2026-12-01.json)。
 
 S11 对 v2 每题运行三轮真实模型评测；原始 21/33 结果、逐题波动、bootstrap 区间、token 与延迟分布见 [重复评测报告](reports/enterprise-v2/evaluation.md)。事后审计发现三道题的日期早于指标生效日，原始 gold/分数保留并明确标为无效口径样本；v2 不再作盲 holdout。
 
@@ -99,7 +99,7 @@ S14 v3 三轮结果为 33/33，含 12 次正确数值模型回答；题目级 Wi
 IP-3 有两次宿主矩阵记录。自动化报告绑定代码提交 `7b35444`：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、预期限流 12/20，未出现 503，P95 分别为 199.494、199.769、222.405 ms。最新复测绑定代码提交 `489d5f6`，状态为用户终端回报：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、12/20 因 `concurrency_limit` 返回 429，未出现 503。P95 分别为 217.501、219.483、297.175 ms；并发 20 的 P95 含 429 响应。该次同时通过取消终态、PostgreSQL 故障恢复、重启恢复和三个专用 Compose 项目清理；26 个请求 ID 均匹配。该次报告由用户终端输出归档，未在本工作树独立复核。两次均为合成数据、固定本地 planner、0 模型/API 调用；单次本机突发不代表生产 SLA 或持续吞吐。详见[自动化矩阵报告](reports/ip3-reliability-matrix-2026-12-02-r5.json)与[最新用户宿主摘要](reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json)。
 
 
-S4 v3 五轮确定性重复基线：每轮 30/30、数值 oracle 15/15；P95（ms）为 23.172, 24.569, 22.603, 23.382, 22.405。同一合成集重复运行不构成模型能力或生产 SLA 证据。用 `python scripts/reproduce_s4_v3_rule.py` 可在系统临时目录重新生成 50,000 单合成库并运行五轮；命令只打印聚合数据与哈希，不读取仓库 `.tmp/`。详见 [五轮聚合报告](reports/s4-v3-rule-repeatability-2026-12-02.json)。
+S4 v3 最新五轮确定性重复基线：每轮 30/30、数值 oracle 15/15；P95（ms）为 20.578, 20.083, 19.402, 20.586, 25.37，评测器源码 SHA-256 为 `4dcef7d286590c049d9c3a00f1cd2bc96600d633e92ee5aef51803305ac8e01f`。固定 50,000 单数据质量核查无孤儿退款、超额批准退款、异常归因权重；498 单无归因是合成数据预设边界。同一合成集重复运行不构成模型能力或生产 SLA 证据。用 `python scripts/reproduce_s4_v3_rule.py --output reports/s4-v3-rule-repeatability-2026-12-02-r3.json` 可在系统临时目录重新生成数据并运行五轮；只写聚合指标和哈希，不读仓库 `.tmp/`。详见 [最新五轮聚合报告](reports/s4-v3-rule-repeatability-2026-12-02-r3.json)。
 
 
 IP-4 新 30 题×5 轮模型评测尚未执行。专用 runner 的脱敏零调用预检见[摘要](reports/s4-v3-model-eval-preflight-2026-12-02.json)；本机完整预检输出在 `.tmp/`。最多 150 次请求、每次输入 4,000 bytes/按 4,000 tokens 估算、输出 960 tokens，峰值预留 $0.3528。单题最多 2 次请求、每次最多 15 秒，单题墙钟上限 30 秒；失败可从仅本机 `.tmp` 检查点续跑，已预留请求也计入 150 次总上限。模型用户字段只含 `question`、`candidate_metrics`、`allowed_metric_ids`；gold 留本地，在全部回答结束后评分。账本快照无时间戳，实时供应商余额未查；执行还需新鲜账本余量、实时余额覆盖预留和本次 30×5 明确授权。旧 22 题授权不覆盖新评测。详见 [预算计划](reports/s4-v3-model-eval-budget-plan-2026-12-02.json) 与 [runner](scripts/run_s4_v3_model_eval.py)。
