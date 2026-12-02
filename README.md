@@ -94,4 +94,4 @@ S14 v3 三轮结果为 33/33，含 12 次正确数值模型回答；题目级 Wi
 
 运行 `.venv/Scripts/python -m insightpilot.strategy_experiment`，从配对消融估计检索动作奖励，用 B03 冻结评估。当前训练偏向语义检索，但冻结集没有胜过固定检索基线；不支持 Agentic-RL 声明。详见 [S9 学习记录](docs/learning/stage-S9.md) 和 [策略报告](reports/strategy-experiment.json)。
 
-IP-3 当前主机合成矩阵在提交 `d44ccfc` 通过：单并发与 5 并发各 200，20 并发 8 成功/12 次 429（均为并发限流）；取消、幂等重放、PostgreSQL 连接中断/服务停启、进程重启均有证据。运行 0 次外部模型调用；专属容器、网络清理通过。结果仅适用于本地合成夹具，不代表生产性能。详见 [IP-3 矩阵报告](reports/ip3-reliability-matrix-2026-12-02.json)。
+IP-3 最新主机合成矩阵绑定代码提交 `955133a`：1 并发 1/1、5 并发 5/5 成功；20 并发 8/20 成功，12/20 按并发上限返回 429，未出现 503。包含 202 重放、取消后 409 `cancelled`、PostgreSQL 连接/服务恢复、重启后 `interrupted` 与同键 409。零模型调用；三个专用 Compose 项目的容器和网络均清空，卷保留。20 并发 P95 为 201.175 ms，统计含 429 响应；单次本机合成突发，不代表生产 SLA。详见 [IP-3 矩阵报告](reports/ip3-reliability-matrix-2026-12-02-r2.json) 与 [取消探针复测记录](docs/learning/ip3-cancellation-host-retest-2026-12-02.md)。

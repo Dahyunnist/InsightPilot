@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUMMARY = ROOT / "reports/ip3-reliability-host-public-summary-2026-11-30.json"
 WINDOWS_ABSOLUTE_PATH = re.compile(r"(?i)(?<![A-Za-z0-9])[A-Z]:[\\/][^\s\"'<>|?*]+")
 ATTESTATION = ROOT / "reports/ip3-reliability-host-public-attestation-2026-11-30.json"
+LATEST_HOST_REPORT = ROOT / "reports/ip3-reliability-matrix-2026-12-02-r2.json"
 UUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
 
@@ -53,6 +54,22 @@ class IP3HostMatrixEvidenceTests(unittest.TestCase):
         self.assertEqual(report["cleanup"]["containers_remaining"], 0)
         self.assertEqual(report["cleanup"]["networks_remaining"], 0)
         self.assertEqual(len(report["raw_artifact_sha256"]["summary"]), 64)
+        self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
+        self.assertIsNone(UUID.search(content))
+
+    def test_december_host_report_is_bound_and_keeps_capacity_rejections_visible(self):
+        content = LATEST_HOST_REPORT.read_text(encoding="utf-8")
+        report = json.loads(content)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["source"]["commit"], "955133a2258e6155e9886ff37d47443f1395419c")
+        self.assertIs(report["synthetic_only"], True)
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(report["http_concurrency"][2]["success_count"], 8)
+        self.assertEqual(report["http_concurrency"][2]["http_429_count"], 12)
+        self.assertEqual(report["http_concurrency"][2]["http_429_reasons"], {"concurrency_limit": 12})
+        self.assertEqual(report["cancellation"]["final_status"], "cancelled")
+        self.assertEqual(report["cleanup"]["status"], "passed")
+        self.assertTrue(all(project["empty"] for project in report["cleanup"]["projects"]))
         self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
         self.assertIsNone(UUID.search(content))
 
