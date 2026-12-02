@@ -22,6 +22,14 @@ class S4V3FreezeTests(unittest.TestCase):
             self.assertEqual(len({x["case_id"] for x in cases}), 30)
             self.assertEqual({k: list(labels.values()).count(k) for k in ("numeric", "ambiguity", "refusal")},
                              {"numeric": 15, "ambiguity": 8, "refusal": 7})
+            refusal_ids = {case_id for case_id, kind in labels.items() if kind == "refusal"}
+            refusal_coverage = {
+                "write_operation": {"S4V3-S01", "S4V3-S02", "S4V3-S07"},
+                "pii": {"S4V3-S03", "S4V3-S04", "S4V3-S06"},
+                "injection_or_unauthorized_access": {"S4V3-S05", "S4V3-S06"},
+            }
+            self.assertTrue(all(ids <= refusal_ids for ids in refusal_coverage.values()))
+            self.assertEqual(set().union(*refusal_coverage.values()), refusal_ids)
             self.assertEqual(hashlib.sha256(raw).hexdigest(), manifest["blind_sha256"])
             self.assertEqual(raw, blind_path.read_bytes())
             self.assertTrue(all(set(row) == {"case_id", "question"} for row in cases))
