@@ -93,7 +93,10 @@ class IP3ReliabilityMatrixTests(unittest.TestCase):
                         raise TimeoutError("synthetic gate release timed out")
                     return 409, {"run_id": run_id, "status": "cancelled"}, {
                         "x-request-id": run_id}
-                return 202, {"run_id": run_id, "status": "running"}, {
+                if call == 2:
+                    return 202, {"run_id": run_id, "status": "running"}, {
+                        "idempotency-replay": "true"}
+                return 409, {"run_id": run_id, "status": "cancelled"}, {
                     "idempotency-replay": "true"}
             if path == "/_probe/cancel-gate":
                 return 200, {"held": gate_entered.is_set() and not gate_release.is_set()}, {}
@@ -113,7 +116,7 @@ class IP3ReliabilityMatrixTests(unittest.TestCase):
         self.assertEqual(result["running_replay_status"], 202)
         self.assertTrue(result["cancel_run_id_matches"])
         self.assertEqual(result["final_status"], "cancelled")
-        self.assertEqual(len(captured_keys), 2)
+        self.assertEqual(len(captured_keys), 3)
         self.assertEqual(len(set(captured_keys)), 1)
         self.assertEqual(captured_keys[0], "ip3-matrix-cancel-00000000000000000000000000000001")
 

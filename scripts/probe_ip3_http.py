@@ -110,12 +110,6 @@ def cancellation_case() -> dict:
         deadline = time.monotonic() + 5
         try:
             while time.monotonic() < deadline:
-                if initial.done():
-                    early_status, early_body, _early_headers = initial.result()
-                    raise RuntimeError(
-                        "synthetic cancellation request completed before entering its gate "
-                        f"(http_status={early_status}, stage={early_body.get('stage')}, "
-                        f"reason={early_body.get('reason')})")
                 gate = request("/_probe/cancel-gate")
                 if gate[0] == 200 and gate[1].get("held") is True:
                     break
@@ -123,12 +117,14 @@ def cancellation_case() -> dict:
             else:
                 raise TimeoutError("synthetic cancellation worker did not enter its gate")
 
-            if initial.done():
-                early_status, early_body, _early_headers = initial.result()
-                raise RuntimeError(
-                    "synthetic cancellation request completed while entering its gate "
-                    f"(http_status={early_status}, stage={early_body.get('stage')}, "
-                    f"reason={early_body.get('reason')})")
+            initial_response = initial.result(timeout=1) if initial.done() else None
+            if initial_response is not None:
+                initial_status, initial_body, _initial_headers = initial_response
+                if not (initial_status == 202 and initial_body.get("status") == "running"):
+                    raise RuntimeError(
+                        "synthetic cancellation request left running state before replay "
+                        f"(http_status={initial_status}, status={initial_body.get('status')}, "
+                        f"stage={initial_body.get('stage')}, reason={initial_body.get('reason')})")
             replay = request("/analysis", payload=payload, headers=headers)
             replay_header = replay[2].get("idempotency-replay")
             if (replay[0] != 202 or replay[1].get("status") != "running" or
@@ -141,12 +137,18 @@ def cancellation_case() -> dict:
             cancel = request(f"/runs/{run_id}/cancel", payload={}, headers=headers, method="POST")
         finally:
             request("/_probe/release-cancel-gate", payload={}, method="POST")
-        final = initial.result(timeout=8)
+        initial_response = initial.result(timeout=8)
+        final = request("/analysis", payload=payload, headers=headers)
+        final_deadline = time.monotonic() + 8
+        while final[0] == 202 and time.monotonic() < final_deadline:
+            time.sleep(.025)
+            final = request("/analysis", payload=payload, headers=headers)
         state = request(f"/runs/{run_id}", headers=headers)
     return {
         "running_replay_status": replay[0],
         "run_id": run_id,
         "replay_header": replay[2].get("idempotency-replay"),
+        "initial_http_status": initial_response[0],
         "cancel_status": cancel[0],
         "cancel_run_id_matches": cancel[1].get("run_id") == run_id,
         "final_http_status": final[0],
