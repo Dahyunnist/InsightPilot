@@ -49,14 +49,19 @@ class GateRaceExecutor(ImmediateExecutor):
 class IP3HttpProbeTests(unittest.TestCase):
     def test_cancellation_observes_gated_replay_before_cancel_then_releases_worker(self):
         calls = []
+        analysis_calls = 0
 
         def fake_request(path, *, payload=None, headers=None, method=None):
+            nonlocal analysis_calls
             calls.append((path, method))
             if path == "/_probe/cancel-gate":
                 return 200, {"held": True}, {}
             if path == "/analysis":
-                return 202, {"run_id": "run-cancel", "status": "running"}, {
-                    "idempotency-replay": "true"}
+                analysis_calls += 1
+                if analysis_calls == 1:
+                    return 202, {"run_id": "run-cancel", "status": "running"}, {
+                        "idempotency-replay": "true"}
+                return 409, {"run_id": "run-cancel", "status": "cancelled"}, {}
             if path == "/runs/run-cancel/cancel":
                 return 202, {"run_id": "run-cancel"}, {}
             if path == "/_probe/release-cancel-gate":
@@ -77,11 +82,13 @@ class IP3HttpProbeTests(unittest.TestCase):
                 ("/analysis", None),
                 ("/runs/run-cancel/cancel", "POST"),
                 ("/_probe/release-cancel-gate", "POST"),
+                ("/analysis", None),
                 ("/runs/run-cancel", None),
             ],
         )
         self.assertEqual(result["running_replay_status"], 202)
         self.assertEqual(result["final_status"], "cancelled")
+        self.assertTrue(result["final_terminal_observed"])
 
     def test_non_running_replay_fails_and_still_releases_worker(self):
         calls = []
@@ -104,30 +111,76 @@ class IP3HttpProbeTests(unittest.TestCase):
 
         self.assertEqual(calls[-1], "/_probe/release-cancel-gate")
 
-    def test_initial_202_race_after_gate_is_not_mistaken_for_replay(self):
+    def test_initial_202_race_still_requires_replay_and_terminal_state(self):
         calls = []
+        analysis_calls = 0
         state = {"completed": False}
         GateRaceExecutor.state = state
 
         def fake_request(path, *, payload=None, headers=None, method=None):
+            nonlocal analysis_calls
             calls.append((path, method))
             if path == "/_probe/cancel-gate":
                 state["completed"] = True
                 return 200, {"held": True}, {}
+            if path == "/analysis":
+                analysis_calls += 1
+                if analysis_calls == 1:
+                    return 202, {"run_id": "run-cancel", "status": "running"}, {
+                        "idempotency-replay": "true"}
+                return 409, {"run_id": "run-cancel", "status": "cancelled"}, {}
+            if path == "/runs/run-cancel/cancel":
+                return 202, {"run_id": "run-cancel"}, {}
             if path == "/_probe/release-cancel-gate":
                 return 200, {"released": True}, {}
-            self.fail(f"request after premature initial 202: {path}")
+            if path == "/runs/run-cancel":
+                return 200, {"status": "cancelled", "cancel_requested": True}, {}
+            self.fail(f"unexpected HTTP request: {path}")
 
         with patch.object(probe_ip3_http.concurrent.futures, "ThreadPoolExecutor", GateRaceExecutor), \
              patch.object(probe_ip3_http, "request", side_effect=fake_request), \
              patch.object(probe_ip3_http.time, "sleep"):
-            with self.assertRaisesRegex(RuntimeError, "completed while entering its gate.*http_status=202"):
-                probe_ip3_http.cancellation_case()
+            result = probe_ip3_http.cancellation_case()
 
-        self.assertEqual(calls, [
-            ("/_probe/cancel-gate", None),
-            ("/_probe/release-cancel-gate", "POST"),
-        ])
+        self.assertEqual(result["initial_http_status"], 202)
+        self.assertEqual(result["running_replay_status"], 202)
+        self.assertTrue(result["final_terminal_observed"])
+        self.assertEqual(calls[0], ("/_probe/cancel-gate", None))
+        self.assertIn(("/analysis", None), calls)
+        self.assertIn(("/_probe/release-cancel-gate", "POST"), calls)
+
+    def test_cancellation_final_response_must_reach_terminal_state(self):
+        analysis_calls = 0
+        state = {"completed": False}
+        GateRaceExecutor.state = state
+
+        def fake_request(path, *, payload=None, headers=None, method=None):
+            nonlocal analysis_calls
+            if path == "/_probe/cancel-gate":
+                state["completed"] = True
+                return 200, {"held": True}, {}
+            if path == "/analysis":
+                analysis_calls += 1
+                if analysis_calls == 1:
+                    return 202, {"run_id": "run-cancel", "status": "running"}, {
+                        "idempotency-replay": "true"}
+                return 202, {"run_id": "run-cancel", "status": "running"}, {}
+            if path == "/runs/run-cancel/cancel":
+                return 202, {"run_id": "run-cancel"}, {}
+            if path == "/_probe/release-cancel-gate":
+                return 200, {"released": True}, {}
+            if path == "/runs/run-cancel":
+                return 200, {"status": "running", "cancel_requested": True}, {}
+            self.fail(f"unexpected HTTP request: {path}")
+
+        with patch.object(probe_ip3_http.concurrent.futures, "ThreadPoolExecutor", GateRaceExecutor), \
+             patch.object(probe_ip3_http, "request", side_effect=fake_request), \
+             patch.object(probe_ip3_http.time, "sleep"), \
+             patch.object(probe_ip3_http.time, "monotonic", side_effect=[0, 0, 0, 9]):
+            result = probe_ip3_http.cancellation_case()
+
+        self.assertEqual(result["final_status"], "running")
+        self.assertFalse(result["final_terminal_observed"])
 
     def test_202_without_idempotency_replay_header_is_rejected(self):
         calls = []

@@ -153,6 +153,7 @@ def cancellation_case() -> dict:
         "cancel_run_id_matches": cancel[1].get("run_id") == run_id,
         "final_http_status": final[0],
         "final_status": final[1].get("status"),
+        "final_terminal_observed": final[0] == 409 and final[1].get("status") == "cancelled",
         "final_run_id_matches": final[1].get("run_id") == run_id,
         "persisted_status": state[1].get("status"),
         "cancel_requested": state[1].get("cancel_requested"),
@@ -173,6 +174,7 @@ def matrix_passes(idempotency: dict, cases: list[dict], cancellation: dict) -> b
         and cancellation["running_replay_status"] == 202
         and cancellation["replay_header"] == "true"
         and cancellation["cancel_status"] == 202 and cancellation["cancel_run_id_matches"]
+        and cancellation["final_terminal_observed"]
         and cancellation["final_http_status"] == 409 and cancellation["final_status"] == "cancelled"
         and cancellation["final_run_id_matches"] and cancellation["persisted_status"] == "cancelled"
         and cancellation["cancel_requested"] is True

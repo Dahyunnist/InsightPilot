@@ -77,6 +77,7 @@ def build_summary(
         and cancellation.get("replay_header") == "true"
         and cancellation.get("cancel_status") == 202
         and cancellation.get("cancel_run_id_matches") is True
+          and cancellation.get("final_terminal_observed") is True
         and cancellation.get("final_http_status") == 409
         and cancellation.get("final_status") == "cancelled"
         and cancellation.get("final_run_id_matches") is True
@@ -118,6 +119,7 @@ def build_summary(
             "running_replay_status": cancellation.get("running_replay_status"),
             "replay_header": cancellation.get("replay_header"),
             "cancel_status": cancellation.get("cancel_status"),
+            "final_terminal_observed": cancellation.get("final_terminal_observed"),
             "final_http_status": cancellation.get("final_http_status"),
             "final_status": cancellation.get("final_status"),
             "persisted_status": cancellation.get("persisted_status"),

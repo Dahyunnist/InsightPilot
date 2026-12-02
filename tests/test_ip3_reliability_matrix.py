@@ -34,7 +34,8 @@ def http_report() -> dict:
             "run_id": "run-idem", "replay_header": "true", "conflict_status": 409,
             "request_id_matches": True}
     cancel = {"running_replay_status": 202, "run_id": "run-cancel", "replay_header": "true",
-              "cancel_status": 202, "cancel_run_id_matches": True, "final_http_status": 409,
+              "cancel_status": 202, "cancel_run_id_matches": True,
+              "final_terminal_observed": True, "final_http_status": 409,
               "final_status": "cancelled", "final_run_id_matches": True,
               "persisted_status": "cancelled", "cancel_requested": True}
     return {"model_calls": 0, "cases": cases, "idempotency": idem, "cancellation": cancel}
@@ -144,6 +145,7 @@ class IP3ReliabilityMatrixTests(unittest.TestCase):
         self.assertEqual(summary["source_identity"]["git_sha"], "a" * 40)
         self.assertEqual(summary["cancellation"]["running_replay_status"], 202)
         self.assertEqual(summary["cancellation"]["replay_header"], "true")
+        self.assertTrue(summary["cancellation"]["final_terminal_observed"])
         self.assertNotIn("hidden", str(summary))
 
     def test_matrix_summary_fails_closed_when_running_replay_was_not_observed(self):
@@ -152,11 +154,18 @@ class IP3ReliabilityMatrixTests(unittest.TestCase):
         summary = ASSEMBLER.build_summary(http, postgres_report(), restart_report(), cleanup_report())
         self.assertEqual(summary["status"], "failed")
 
+    def test_matrix_summary_fails_closed_when_terminal_observation_is_missing(self):
+        http = http_report()
+        http["cancellation"].pop("final_terminal_observed")
+        summary = ASSEMBLER.build_summary(http, postgres_report(), restart_report(), cleanup_report())
+        self.assertEqual(summary["status"], "failed")
+
     def test_cancel_request_202_is_not_accepted_as_terminal_cancellation(self):
         http = http_report()
         cancellation = http["cancellation"]
         cancellation.update({
             "cancel_status": 202,
+            "final_terminal_observed": False,
             "final_http_status": 202,
             "final_status": "cancellation_requested",
             "persisted_status": "running",
