@@ -3,11 +3,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
-from threading import Event
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 from data.seed import create_database
@@ -20,6 +21,10 @@ from insightpilot.runner import (
     PROGRESS_OP_INTERVAL,
     QueryCancelledError,
     QueryExecutionError,
+    QueryBudgetError,
+    QueryTimeoutError,
+    QUERY_TIMEOUT_SECONDS,
+    execute_readonly,
 )
 from insightpilot.sql import CompiledQuery, compile_query
 
@@ -83,6 +88,44 @@ class QueryEngineContractTests(unittest.TestCase):
 
         with self.assertRaises(QueryCancelledError):
             self.engine.execute_readonly(query, cancel_event=cancelled)
+
+    def _enterprise_budget_fixture(self, path: Path, *, order_count: int = 2_000) -> Path:
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("CREATE TABLE data_meta (key TEXT, value TEXT)")
+            connection.execute("CREATE TABLE orders (order_id TEXT, paid_amount_cents INTEGER)")
+            connection.executemany("INSERT INTO data_meta VALUES (?, ?)", [
+                ("data_version", "insightpilot-enterprise-v1"),
+                ("order_count", "50000"),
+            ])
+            connection.executemany(
+                "INSERT INTO orders VALUES (?, ?)",
+                ((f"synthetic-{index}", index) for index in range(order_count)),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        return path
+
+    def test_enterprise_query_stops_when_vm_budget_is_exceeded(self):
+        database = self._enterprise_budget_fixture(Path(self.tempdir.name) / "enterprise-budget.sqlite")
+        query = CompiledQuery("SELECT SUM(paid_amount_cents) AS total FROM orders LIMIT 1", ())
+
+        self.assertEqual(MAX_VM_STEPS, 250_000)
+        with patch("insightpilot.runner.MAX_VM_STEPS", 1_000):
+            with self.assertRaisesRegex(QueryBudgetError, "250,000"):
+                execute_readonly(database, query)
+
+    def test_enterprise_query_stops_when_two_second_deadline_expires(self):
+        database = self._enterprise_budget_fixture(Path(self.tempdir.name) / "enterprise-timeout.sqlite",
+                                                   order_count=100)
+        query = CompiledQuery("SELECT SUM(paid_amount_cents) AS total FROM orders LIMIT 1", ())
+
+        self.assertEqual(QUERY_TIMEOUT_SECONDS, 2.0)
+        with patch("insightpilot.runner.PROGRESS_OP_INTERVAL", 1), \
+                patch("insightpilot.runner.time.monotonic", side_effect=[10.0, 13.0]):
+            with self.assertRaisesRegex(QueryTimeoutError, "2 秒"):
+                execute_readonly(database, query)
 
     def test_shared_core_factory_preserves_sqlite_default_and_injected_adapter(self):
         settings = Settings("key", "https://example.invalid", "unused", 1, 16,
