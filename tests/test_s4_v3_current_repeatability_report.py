@@ -73,6 +73,7 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
         stage = (ROOT / "docs/learning/stage-S4-v3.md").read_text(encoding="utf-8")
         for text in (readme, stage):
             self.assertIn(values, text)
+            self.assertIn("最新已归档五轮", text)
             self.assertIn("reports/s4-v3-rule-repeatability-2026-12-02-r3.json", text)
             self.assertIn("python scripts/reproduce_s4_v3_rule.py`", text)
             self.assertNotIn("--output reports/s4-v3-rule-repeatability-2026-12-02-r3.json", text)
