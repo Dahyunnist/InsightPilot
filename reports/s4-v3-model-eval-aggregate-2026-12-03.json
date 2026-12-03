@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "artifact_type": "s4_v3_synthetic_model_eval_aggregate",
+  "status": "completed",
+  "suite_id": "s4-v3-30",
+  "synthetic_only": true,
+  "case_count_per_round": 30,
+  "rounds_completed": 5,
+  "scored_per_round": [
+    30,
+    30,
+    30,
+    30,
+    30
+  ],
+  "passed_per_round": [
+    26,
+    26,
+    26,
+    26,
+    26
+  ],
+  "model_requests": 56,
+  "maximum_requests": 150,
+  "estimated_peak_price_cost_usd": 0.0401652,
+  "project_cap_usd": 15.0,
+  "run_peak_reserve_usd": 0.3528,
+  "project_ledger_reserve_satisfied": true,
+  "input_fields": [
+    "question",
+    "candidate_metrics",
+    "allowed_metric_ids"
+  ],
+  "excluded_from_outbound": [
+    "gold",
+    "database_rows",
+    "SQL",
+    "query_results",
+    "API key"
+  ],
+  "sample_limit": "Fixed synthetic 30-case set only; 26/30 passed per round. Not a production or population accuracy estimate.",
+  "source_report_sha256": "5cf598b843cdb0cda190e046af97ab933c6d32ec18be889d9905f0f52270e22f",
+  "runner_source_sha256": "0f80628eeecc772cfe9339457414d8d3848ce58b28eff21942f536236b24fbf1"
+}

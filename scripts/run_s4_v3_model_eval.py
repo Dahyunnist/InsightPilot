@@ -42,7 +42,8 @@ MAX_REQUESTS = 150
 MAX_ROUNDS = 5
 PEAK_INPUT_USD_PER_MILLION = 0.30
 PEAK_OUTPUT_USD_PER_MILLION = 1.20
-PROJECT_CAP_USD = 5.0
+CONSERVATIVE_CNY_PER_USD = 7.5
+PROJECT_CAP_USD = 15.0
 MAX_CALLS_PER_CASE = 2
 CASE_TIMEOUT_SECONDS = 30.0
 MAX_REQUEST_TIMEOUT_SECONDS = 15.0
@@ -136,6 +137,32 @@ def _ledger_preflight(path: Path) -> dict:
             "freshness": "unknown_timestamp_not_live_balance"}
 
 
+def _assess_provider_balance(payload: dict, required_usd: float) -> dict:
+    rows = payload.get("balance_infos") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or payload.get("is_available") is not True or not isinstance(rows, list):
+        raise ValueError("provider balance unavailable")
+    balances = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("currency") in {"USD", "CNY"}:
+            try:
+                amount = float(row.get("total_balance") or 0)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(amount) and amount >= 0:
+                balances[row["currency"]] = amount
+    available_usd = balances.get("USD", 0.0)
+    currency = "USD"
+    if available_usd < required_usd:
+        available_cny = balances.get("CNY", 0.0)
+        available_usd = available_cny / CONSERVATIVE_CNY_PER_USD
+        currency = "CNY"
+    if not math.isfinite(available_usd):
+        raise ValueError("provider balance malformed")
+    return {"available_usd": available_usd, "required_usd": required_usd,
+            "currency_checked": currency,
+            "sufficient": available_usd + 1e-9 >= required_usd}
+
+
 def _provider_balance(settings: Settings, required_usd: float) -> dict:
     origin = f"{urlparse(settings.base_url).scheme}://{urlparse(settings.base_url).netloc}"
     request = Request(origin + "/user/balance",
@@ -143,15 +170,8 @@ def _provider_balance(settings: Settings, required_usd: float) -> dict:
                                "Accept": "application/json"}, method="GET")
     with urlopen(request, timeout=15) as response:
         payload = json.loads(response.read().decode("utf-8"))
-    rows = payload.get("balance_infos") if isinstance(payload, dict) else None
-    if not isinstance(payload, dict) or payload.get("is_available") is not True or not isinstance(rows, list):
-        raise ValueError("provider balance unavailable")
-    row = next((item for item in rows if isinstance(item, dict) and item.get("currency") == "USD"), None)
-    available = float(row.get("total_balance", "0")) if row else 0.0
-    if not math.isfinite(available):
-        raise ValueError("provider balance malformed")
-    return {"checked_at_utc": datetime.now(timezone.utc).isoformat(), "available_usd": available,
-            "required_usd": required_usd, "sufficient": available + 1e-9 >= required_usd}
+    return {"checked_at_utc": datetime.now(timezone.utc).isoformat(),
+            **_assess_provider_balance(payload, required_usd)}
 
 
 def _settings_from_environment() -> Settings:

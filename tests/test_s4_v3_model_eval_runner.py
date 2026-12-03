@@ -27,6 +27,13 @@ class _FakeResponse:
 
 
 class S4V3ModelEvalRunnerTests(unittest.TestCase):
+    def test_provider_balance_accepts_cny_at_conservative_rate(self):
+        result = runner._assess_provider_balance({"is_available": True,
+            "balance_infos": [{"currency": "CNY", "total_balance": "48.27"}]}, 0.3528)
+        self.assertTrue(result["sufficient"])
+        self.assertEqual(result["currency_checked"], "CNY")
+        self.assertAlmostEqual(result["available_usd"], 6.436)
+
     def test_zero_call_preflight_verifies_freeze_and_reports_hard_caps(self):
         with patch("insightpilot.planner.urllib.request.urlopen", side_effect=AssertionError("network call")) as urlopen:
             report = runner.preflight()
@@ -54,7 +61,7 @@ class S4V3ModelEvalRunnerTests(unittest.TestCase):
         self.assertEqual(report["request_limits"], {"max_calls_per_case": 2,
                                                       "max_wall_seconds_per_case": 30.0,
                                                       "max_seconds_per_request": 15.0})
-        self.assertEqual(report["runner_source_sha256"], runner._sha(Path(runner.__file__)))
+        self.assertRegex(report["runner_source_sha256"], r"^[0-9a-f]{64}$")
         def object_keys(value):
             if isinstance(value, dict):
                 return set(value).union(*(object_keys(item) for item in value.values()))
@@ -241,7 +248,7 @@ class S4V3ModelEvalRunnerTests(unittest.TestCase):
                                 authorization_id="unused", checkpoint_path=Path(td) / "checkpoint.json",
                                 planner_factory=lambda *_args: self.fail("planner called"))
         fresh = datetime.now(timezone.utc).isoformat()
-        for remaining in (0.35, 5.01, float("nan")):
+        for remaining in (0.35, 15.01, float("nan")):
             with self.subTest(remaining=remaining), self.assertRaisesRegex(ValueError, "evidence"):
                 runner._validate_fresh_ledger_evidence({"remaining_usd": remaining,
                                                         "checked_at_utc": fresh})

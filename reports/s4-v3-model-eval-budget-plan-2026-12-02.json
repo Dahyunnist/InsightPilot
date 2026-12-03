@@ -28,7 +28,7 @@
     "source": "https://api-docs.deepseek.com/quick_start/pricing/"
   },
   "peak_reserve_usd": 0.3528,
-  "project_cap_usd": 5.0,
+  "project_cap_usd": 15.0,
   "assumptions": [
     "字节上限按相同数量的输入 token 保守估算",
     "所有输入按峰值未命中价格",

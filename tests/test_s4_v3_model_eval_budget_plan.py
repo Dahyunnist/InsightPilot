@@ -48,7 +48,7 @@ class S4V3ModelBudgetPlanTests(unittest.TestCase):
             960 * p["pricing_usd_per_million"]["output_peak"]
         ) / 1_000_000
         self.assertAlmostEqual(p["peak_reserve_usd"], expected, places=9)
-        self.assertEqual(p["project_cap_usd"], 5.0)
+        self.assertEqual(p["project_cap_usd"], 15.0)
         self.assertIsNone(p["remaining_cap_after_reserve_usd"])
         self.assertEqual(p["model_calls"], 0)
         self.assertIn("旧 22 题授权不覆盖", p["authorization"])
