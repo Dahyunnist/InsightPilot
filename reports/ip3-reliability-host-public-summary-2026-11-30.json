@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "kind": "ip3_synthetic_host_run_public_summary",
+  "status": "passed",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "external_model_calls": 0,
+  "sample_boundary": "one finite Docker host matrix; fixed planner and synthetic SQLite/PostgreSQL fixtures; no production or SLA claim",
+  "source_identity": {
+    "git_sha": null,
+    "status": "blocked_not_recorded_in_host_summary"
+  },
+  "http_concurrency": [
+    {
+      "concurrency": 1,
+      "requests": 1,
+      "success_count": 1,
+      "http_429_count": 0,
+      "http_503_count": 0,
+      "latency_ms": {
+        "p50": 203.437,
+        "p95": 203.437,
+        "max": 203.437
+      }
+    },
+    {
+      "concurrency": 5,
+      "requests": 5,
+      "success_count": 5,
+      "http_429_count": 0,
+      "http_503_count": 0,
+      "latency_ms": {
+        "p50": 213.37,
+        "p95": 218.775,
+        "max": 229.207
+      }
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "success_count": 8,
+      "http_429_count": 12,
+      "http_503_count": 0,
+      "latency_ms": {
+        "p50": 24.807,
+        "p95": 247.601,
+        "max": 268.492
+      }
+    }
+  ],
+  "idempotency": {
+    "first_status": 200,
+    "replay_status": 200,
+    "same_run_id": true,
+    "replay_header": "true",
+    "conflict_status": 409
+  },
+  "cancellation": {
+    "running_replay_status": 202,
+    "replay_header": "true",
+    "cancel_status": 202,
+    "final_http_status": 409,
+    "final_status": "cancelled",
+    "persisted_status": "cancelled",
+    "cancel_requested": true
+  },
+  "postgres": {
+    "connection_recovery_status": "passed",
+    "outage_http_status": 502,
+    "recovery_http_status": 200
+  },
+  "process_restart": {
+    "passed": true,
+    "recovered_status": "interrupted",
+    "retry_http_status": 409
+  },
+  "cleanup": {
+    "status": "passed",
+    "projects": [
+      {
+        "project": "insightpilot-ip3-compose",
+        "container_count": 0,
+        "network_count": 0,
+        "empty": true
+      },
+      {
+        "project": "insightpilot-ip3-db-outage",
+        "container_count": 0,
+        "network_count": 0,
+        "empty": true
+      },
+      {
+        "project": "insightpilot-ip3-restart",
+        "container_count": 0,
+        "network_count": 0,
+        "empty": true
+      }
+    ],
+    "volumes_removed": false
+  },
+  "source_evidence": {
+    "local_artifact_directory": "../insightpilot/.tmp/ip3-cancel-retest-elevated-d85acd80051a4e93be474eb3e7aa46ae",
+    "sha256": {
+      "summary": "6c91a12c8845de1d010a8e9b00c5a02aa5e784f7e71f0b4df432761782b577e9",
+      "http": "e61fb3d6efe18c648027de98912d19bb8e1ab1da92e5f2f7e008c93395b8ac95",
+      "postgres": "f80a9ce96defd76f7af8954eb49f7243788fc358da8bf586b6cfdb93aa9ecdbf",
+      "restart": "a09f5283ff6db4c935d0ba44ed9b4f673773b241c51c1c92084d98401317731a",
+      "cleanup": "e6583ce63eb2ef90f7ee8e6dbf3497a71e42544f1c177694dc091f9a9ffd3b01"
+    }
+  },
+  "content_boundary": {
+    "run_ids_omitted": true,
+    "questions_omitted": true,
+    "sql_and_query_results_omitted": true,
+    "gold_and_ledger_omitted": true,
+    "credentials_omitted": true,
+    "absolute_paths_omitted": true
+  },
+  "manifest_provenance": {
+    "dataset_id": null,
+    "dataset_sha256": null,
+    "split": null,
+    "model_id": null,
+    "prompt_sha256": null,
+    "tool_schema_sha256": null,
+    "runtime_digest_sha256": null,
+    "scorer_sha256": null,
+    "cost_estimate_usd": null,
+    "field_status": {
+      "dataset_id": "blocked",
+      "dataset_sha256": "blocked",
+      "split": "blocked",
+      "model_id": "blocked",
+      "prompt_sha256": "blocked",
+      "tool_schema_sha256": "blocked",
+      "runtime_digest_sha256": "blocked",
+      "scorer_sha256": "blocked",
+      "cost_estimate_usd": "blocked"
+    },
+    "cost_status": "unmeasured"
+  },
+  "manifest_identifiers": {
+    "run_id": null,
+    "trace_id": null,
+    "span_id": null,
+    "status": "blocked_not_recorded_in_summary"
+  }
+}

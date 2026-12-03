@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "kind": "ip1_synthetic_sqlite_postgres_parity_public",
+  "status": "passed",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "source_git_sha": "3ab872f301c630964682f6a6f2b8c368ffe1f874",
+  "metric": {
+    "id": "inventory_turnover",
+    "version": "1.0.0",
+    "timezone": "Asia/Shanghai",
+    "period_start": "2026-11-01",
+    "period_end_exclusive": "2026-11-03"
+  },
+  "parity": {
+    "tenants": [
+      {
+        "tenant": "tenant-a",
+        "strict_equal": true,
+        "row_count": 3,
+        "rows": [
+          {
+            "group_value": "alpha",
+            "numerator_cents": 10000,
+            "denominator_cents": 20000.0,
+            "value": 0.5
+          },
+          {
+            "group_value": "nulls",
+            "numerator_cents": 0,
+            "denominator_cents": null,
+            "value": null
+          },
+          {
+            "group_value": "zero",
+            "numerator_cents": 100,
+            "denominator_cents": 0.0,
+            "value": null
+          }
+        ]
+      },
+      {
+        "tenant": "tenant-b",
+        "strict_equal": true,
+        "row_count": 4,
+        "rows": [
+          {
+            "group_value": "alpha",
+            "numerator_cents": 60000,
+            "denominator_cents": 30000.0,
+            "value": 2.0
+          },
+          {
+            "group_value": "beta",
+            "numerator_cents": 1000,
+            "denominator_cents": 5000.0,
+            "value": 0.2
+          },
+          {
+            "group_value": "nulls",
+            "numerator_cents": 0,
+            "denominator_cents": null,
+            "value": null
+          },
+          {
+            "group_value": "zero",
+            "numerator_cents": 100,
+            "denominator_cents": 0.0,
+            "value": null
+          }
+        ]
+      }
+    ],
+    "comparison": "exact Python row equality; no numeric tolerance"
+  },
+  "tenant_rls": {
+    "status": "passed",
+    "tenant_a_foreign_snapshots": 0,
+    "tenant_a_foreign_cogs": 0,
+    "tenant_b_foreign_snapshots": 0,
+    "tenant_b_foreign_cogs": 0,
+    "missing_context_visible_snapshots": 0,
+    "missing_context_visible_cogs": 0
+  },
+  "roles": {
+    "status": "passed",
+    "reader_superuser": false,
+    "reader_bypass_rls": false,
+    "reader_can_login": false,
+    "app_superuser": false,
+    "app_bypass_rls": false,
+    "app_can_login": true
+  },
+  "cleanup": {
+    "status": "passed",
+    "projects": 1,
+    "containers_remaining": 0,
+    "networks_remaining": 0,
+    "volumes_removed": false
+  },
+  "raw_artifact_sha256": {
+    "parity": "ed8d9170dc7f7ae48004bf35fde1cc7f9e124f504156bb259d63a5f4a7d294bb",
+    "cleanup": "f5142d3bec129c5ada5ba5c66262d06ec9e88d5c10c15c3f2e623332c6476b06"
+  },
+  "content_boundary": {
+    "credentials_omitted": true,
+    "connection_strings_omitted": true,
+    "role_names_omitted": true,
+    "absolute_paths_omitted": true
+  }
+}

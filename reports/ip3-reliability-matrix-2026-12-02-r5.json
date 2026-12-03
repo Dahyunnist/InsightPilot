@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "created_at_utc": null,
+  "suite": "IP-3 synthetic reliability host matrix",
+  "status": "passed",
+  "source_identity": {
+    "git_sha": "7b35444d84919762c16ffb99c7ac4ac1f8a8887a"
+  },
+  "data_scope": {
+    "synthetic_only": true,
+    "external_model_calls": 0,
+    "external_api_calls": 0,
+    "planner": "fixed local synthetic planner"
+  },
+  "http_concurrency": [
+    {
+      "concurrency": 1,
+      "requests": 1,
+      "success_count": 1,
+      "http_429_count": 0,
+      "http_503_count": 0,
+      "p50_ms": 199.494,
+      "p95_ms": 199.494,
+      "request_id_match_count": 1
+    },
+    {
+      "concurrency": 5,
+      "requests": 5,
+      "success_count": 5,
+      "http_429_count": 0,
+      "http_503_count": 0,
+      "p50_ms": 188.424,
+      "p95_ms": 199.769,
+      "request_id_match_count": 5
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "success_count": 8,
+      "http_429_count": 12,
+      "http_503_count": 0,
+      "p50_ms": 22.934,
+      "p95_ms": 222.405,
+      "request_id_match_count": 20
+    }
+  ],
+  "idempotency": {
+    "first_status": 200,
+    "replay_status": 200,
+    "same_run_id": true,
+    "conflict_status": 409
+  },
+  "cancellation": {
+    "running_replay_status": 202,
+    "replay_header": "true",
+    "cancel_status": 202,
+    "final_terminal_observed": true,
+    "final_http_status": 409,
+    "final_status": "cancelled",
+    "persisted_status": "cancelled",
+    "cancel_requested": true
+  },
+  "postgres_service_recovery": {
+    "outage_http_status": 502,
+    "recovery_http_status": 200,
+    "backend_terminated": true,
+    "recovery_query_completed": true
+  },
+  "process_restart": {
+    "container_id_stable": true,
+    "persisted_status_after_restart": "interrupted",
+    "retry_status": 409,
+    "same_run_id_after_retry": true
+  },
+  "cleanup": {
+    "status": "passed",
+    "remaining_containers": 0,
+    "remaining_networks": 0,
+    "volumes_deleted": false
+  },
+  "limitations": [
+    "单次合成 Docker 宿主运行；固定 planner，不测模型质量。",
+    "并发 20 的 P95 包含 12 个 429 响应。",
+    "不能外推生产 SLA 或持续吞吐。"
+  ]
+}

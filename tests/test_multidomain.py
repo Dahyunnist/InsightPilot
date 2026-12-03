@@ -112,6 +112,21 @@ class MultiDomainTests(unittest.TestCase):
         with self.assertRaises(NeedsClarification):
             planner.plan("2026-10-01 至 2026-10-31 退款率是多少？")
 
+    def test_region_filter_with_channel_group_is_not_mistaken_for_two_group_dimensions(self):
+        planner = OpenAICompatiblePlanner.__new__(OpenAICompatiblePlanner)
+        planner._complete = lambda _question, _candidates, _allowed: {
+            "clarify": False, "metric_id": "approved_refund_order_rate",
+            "region": "华南", "dimension": "channel",
+        }
+        plan = planner.plan("2026-10-08 至 2026-10-14 华南地区按渠道拆分批准退款订单率。")
+        self.assertEqual((plan.region, plan.dimension), ("华南", "channel"))
+
+    def test_explicit_region_and_channel_cross_group_still_clarifies_before_model(self):
+        planner = OpenAICompatiblePlanner.__new__(OpenAICompatiblePlanner)
+        planner._complete = lambda *_args: self.fail("unsupported cross-group reached model")
+        with self.assertRaises(NeedsClarification):
+            planner.plan("2026-10-08 至 2026-10-14 按地区和渠道交叉查看批准退款订单率。")
+
     def test_v12_x01_order_share_retrieves_order_rate_not_amount_contribution(self):
         planner = OpenAICompatiblePlanner.__new__(OpenAICompatiblePlanner)
         planner._complete = lambda _question, candidates, _allowed: {

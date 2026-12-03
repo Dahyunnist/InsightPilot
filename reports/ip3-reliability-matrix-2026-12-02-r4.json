@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-12-02T05:36:29.420Z",
+  "suite": "IP-3 synthetic reliability host matrix",
+  "status": "passed",
+  "source_identity": {
+    "git_sha": "c5111dbe981ae4a273bac52d118bc75399162080"
+  },
+  "data_scope": {
+    "synthetic_only": true,
+    "external_model_calls": 0,
+    "external_api_calls": 0,
+    "planner": "fixed local synthetic planner"
+  },
+  "http_concurrency": [
+    {
+      "concurrency": 1,
+      "requests": 1,
+      "success_count": 1,
+      "http_429_count": 0,
+      "http_429_reason": null,
+      "http_503_count": 0,
+      "p50_ms": 190.65,
+      "p95_ms": 190.65,
+      "request_id_match_count": 1,
+      "p95_includes_rate_limited_responses": false
+    },
+    {
+      "concurrency": 5,
+      "requests": 5,
+      "success_count": 5,
+      "http_429_count": 0,
+      "http_429_reason": null,
+      "http_503_count": 0,
+      "p50_ms": 216.596,
+      "p95_ms": 236.568,
+      "request_id_match_count": 5,
+      "p95_includes_rate_limited_responses": false
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "success_count": 8,
+      "http_429_count": 12,
+      "http_429_reason": "concurrency_limit",
+      "http_503_count": 0,
+      "p50_ms": 10.768,
+      "p95_ms": 239.05,
+      "request_id_match_count": 20,
+      "p95_includes_rate_limited_responses": true
+    }
+  ],
+  "idempotency": {
+    "first_status": 200,
+    "replay_status": 200,
+    "same_run_reused": true,
+    "replay_marked": true,
+    "conflicting_payload_status": 409
+  },
+  "cancellation": {
+    "running_replay_status": 202,
+    "replay_marked": true,
+    "cancel_request_status": 202,
+    "final_http_status": 409,
+    "final_status": "cancelled",
+    "final_terminal_observed": true,
+    "persisted_status": "cancelled",
+    "cancel_requested": true
+  },
+  "postgres_connection_recovery": {
+    "backend_terminated": true,
+    "disconnect_error_class": "AdminShutdown",
+    "recovery_query_completed": true
+  },
+  "postgres_service_recovery": {
+    "health_during_outage_status": 200,
+    "outage_request_status": 502,
+    "outage_failure_stage": "dataset",
+    "outage_planner_invoked": false,
+    "recovery_request_status": 200,
+    "synthetic_planner_invocations_after_recovery": 2
+  },
+  "process_restart": {
+    "inflight_request_transport_error": "RemoteDisconnected",
+    "persisted_status_after_restart": "interrupted",
+    "same_key_retry_status": 409,
+    "same_key_retry_reason": "result_unavailable",
+    "automatic_reexecution": false
+  },
+  "cleanup": {
+    "status": "passed",
+    "dedicated_compose_projects": 3,
+    "remaining_containers": 0,
+    "remaining_networks": 0,
+    "volumes_deleted": false
+  },
+  "sample_boundary": "Single local synthetic Docker run bound to one source commit. Concurrency and latency do not establish production SLA or sustained throughput. P95 at concurrency 20 includes 12 expected 429 responses. This is not an IP-4 model evaluation."
+}

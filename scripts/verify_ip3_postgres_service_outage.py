@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -16,16 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from data.multidomain_seed import create_multidomain_database
-from insightpilot.runner import read_data_identity
-from scripts.prepare_ip4_postgres import prepare
+from data.ip3_reliability_fixture import create_fixture
 
 COMPOSE = ROOT / "docker-compose.ip3-db-outage.yml"
 PROJECT = "insightpilot-ip3-db-outage"
-DATABASE = ROOT / "data/insightpilot-multidomain.sqlite"
-MANIFEST = ROOT / "evals/ip4-v3-manifest.json"
-OUTPUT = ROOT / "reports/ip3-postgres-service-outage.json"
-API_BASE = "http://127.0.0.1:58082"
+COMPOSE_ENV_FILE: Path | None = None
+API_BASE = os.environ.get("IP3_DB_OUTAGE_API_BASE", "http://127.0.0.1:58082")
+DB_PORT = int(os.environ.get("IP3_DB_OUTAGE_DB_PORT", "55436"))
+API_PORT = int(os.environ.get("IP3_DB_OUTAGE_API_PORT", "58082"))
 ADMIN_PASSWORD = "ip3-db-outage-test-only"
 APP_ROLE = "insightpilot_ip3_app"
 APP_PASSWORD = "ip3-app-test-only"
@@ -33,9 +34,14 @@ QUESTION = "2026-10-05 到 2026-10-11 华东批准退款金额率是多少？"
 TOKEN = "ip3-db-outage-token"
 
 
-def compose(*args: str, check: bool = True, timeout: int = 60) -> subprocess.CompletedProcess:
-    result = subprocess.run(["docker", "compose", "--project-name", PROJECT, "-f", str(COMPOSE), *args],
-                            cwd=ROOT, text=True, capture_output=True, timeout=timeout)
+def compose(*args: str, check: bool = True, timeout: int = 60,
+            env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    command = ["docker", "compose"]
+    if COMPOSE_ENV_FILE is not None:
+        command.extend(["--env-file", str(COMPOSE_ENV_FILE)])
+    command.extend(["--project-name", PROJECT, "-f", str(COMPOSE), *args])
+    result = subprocess.run(command,
+                            cwd=ROOT, env=env, text=True, capture_output=True, timeout=timeout)
     if check and result.returncode:
         raise RuntimeError(f"docker compose {' '.join(args)} failed ({result.returncode})")
     return result
@@ -52,11 +58,23 @@ def _api(method: str, path: str, *, body: dict | None = None, key: str | None = 
     request = urllib.request.Request(API_BASE + path, data=payload, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, json.loads(response.read()), {
-                name.lower(): value for name, value in response.headers.items()}
+            return response.status, *_decode_api_response(response.read(), response.headers)
     except urllib.error.HTTPError as response:
-        return response.code, json.loads(response.read()), {
-            name.lower(): value for name, value in response.headers.items()}
+        return response.code, *_decode_api_response(response.read(), response.headers)
+
+
+def _decode_api_response(payload: bytes, response_headers) -> tuple[dict, dict]:
+    headers = {name.lower(): value for name, value in response_headers.items()}
+    try:
+        decoded = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        decoded = {}
+        headers["api-protocol-error"] = "invalid_json"
+    if not isinstance(decoded, dict):
+        decoded = {}
+        headers["api-protocol-error"] = "json_not_object"
+    headers["api-response-bytes"] = str(len(payload))
+    return decoded, headers
 
 
 def _wait_postgres(timeout: float = 40) -> None:
@@ -72,15 +90,20 @@ def _wait_postgres(timeout: float = 40) -> None:
 
 def _wait_api(timeout: float = 30) -> None:
     deadline = time.monotonic() + timeout
+    last_probe_error: str | None = None
     while time.monotonic() < deadline:
         try:
-            status, _body, _headers = _api("GET", "/health", timeout=2)
-            if status == 200:
+            status, _body, headers = _api("GET", "/health", timeout=2)
+            if status == 200 and not headers.get("api-protocol-error"):
                 return
-        except (OSError, TimeoutError, urllib.error.URLError):
-            pass
+            last_probe_error = headers.get("api-protocol-error") or f"HTTP_{status}"
+        except (OSError, TimeoutError, urllib.error.URLError, json.JSONDecodeError) as exc:
+            # Compose may expose the port before the API is ready to return JSON.
+            # Retry only during this bounded startup probe; later request failures remain visible.
+            last_probe_error = type(exc).__name__
         time.sleep(0.25)
-    raise TimeoutError("synthetic API did not become healthy")
+    suffix = f"; last probe: {last_probe_error}" if last_probe_error else ""
+    raise TimeoutError(f"synthetic API did not become healthy{suffix}")
 
 
 def _planner_call_count() -> int:
@@ -97,7 +120,9 @@ def _record(status: int, body: dict, headers: dict) -> dict:
             "failure_layer": (result.get("failure_detail") or {}).get("layer"),
             "failure_category": (result.get("failure_detail") or {}).get("category"),
             "model_call_count": result.get("model_call_count"),
-            "idempotency_replay": headers.get("idempotency-replay") == "true"}
+            "idempotency_replay": headers.get("idempotency-replay") == "true",
+            "api_protocol_error": headers.get("api-protocol-error"),
+            "api_response_bytes": int(headers.get("api-response-bytes", "0"))}
 
 
 def _port_available(port: int) -> bool:
@@ -112,39 +137,127 @@ def _port_available(port: int) -> bool:
 def _wait_ports_available(timeout: float = 10) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if _port_available(55436) and _port_available(58082):
+        if _port_available(DB_PORT) and _port_available(API_PORT):
             return
         time.sleep(0.25)
-    raise RuntimeError("ports 55436 or 58082 remained unavailable after waiting")
+    raise RuntimeError("configured PostgreSQL or API port remained unavailable after waiting")
 
 
-def main() -> None:
+def _assert_project_empty() -> None:
+    existing = compose("ps", "-a", "-q", check=False)
+    if existing.returncode != 0:
+        raise RuntimeError("cannot inspect the dedicated PostgreSQL test project")
+    if existing.stdout.strip():
+        raise RuntimeError("dedicated PostgreSQL test project is not empty; refusing to touch it")
+
+
+def _api_log_error_classes() -> list[str]:
+    result = compose("logs", "--no-color", "--tail", "100", "api", check=False, timeout=10)
+    classes = []
+    for line in result.stdout.splitlines():
+        payload = line.split("|", 1)[-1].strip()
+        match = re.match(r"(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*):", payload)
+        if match and match.group(1).endswith(("Error", "Exception", "Failure", "Privilege", "Violation")):
+            classes.append(match.group(1))
+    return list(dict.fromkeys(classes))
+
+
+def _read_fixture_identity(fixture_path: Path) -> tuple[str | None, str | None]:
+    connection = sqlite3.connect(fixture_path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        values = dict(connection.execute("SELECT key, value FROM data_meta"))
+    finally:
+        connection.close()
+    return values.get("data_version"), values.get("data_fingerprint")
+
+
+def _prepare_postgres_in_image() -> None:
+    child_env = os.environ.copy()
+    child_env["INSIGHTPILOT_IP4_ADMIN_DSN"] = (
+        f"postgresql://postgres:{ADMIN_PASSWORD}@postgres:5432/insightpilot_ip4")
+    child_env["INSIGHTPILOT_IP4_APP_ROLE"] = APP_ROLE
+    child_env["INSIGHTPILOT_IP4_APP_PASSWORD"] = APP_PASSWORD
+    result = compose("run", "--rm", "--no-deps", "-e", "INSIGHTPILOT_IP4_ADMIN_DSN",
+                    "-e", "INSIGHTPILOT_IP4_APP_ROLE", "-e", "INSIGHTPILOT_IP4_APP_PASSWORD",
+                    "api", "python", "/workspace/scripts/prepare_ip4_postgres.py",
+                    "--database", "/workspace/data/fixture.sqlite",
+                    "--bootstrap", "/workspace/docs/postgresql-ip3-reliability-bootstrap.sql",
+                    timeout=90, env=child_env)
+    if result.returncode:
+        raise RuntimeError("synthetic PostgreSQL preparation failed inside the local app image")
+
+
+def verify(fixture_path: Path, output_path: Path) -> dict:
+    global COMPOSE_ENV_FILE
+    if fixture_path.exists():
+        raise RuntimeError("Refusing to overwrite the unique reliability fixture path")
+    fixture_path.parent.mkdir(parents=True, exist_ok=True)
+    configured_env = os.environ.get("IP3_COMPOSE_EMPTY_ENV_FILE")
+    if configured_env:
+        COMPOSE_ENV_FILE = Path(configured_env)
+        if not COMPOSE_ENV_FILE.is_file():
+            raise RuntimeError("Configured empty Compose environment file is unavailable")
+    else:
+        COMPOSE_ENV_FILE = fixture_path.with_suffix(".compose-empty.env")
+        if COMPOSE_ENV_FILE.exists():
+            raise RuntimeError("Refusing to overwrite the unique Compose environment file")
+        COMPOSE_ENV_FILE.write_text("", encoding="utf-8")
+    _wait_ports_available()
+    _assert_project_empty()
+    fixture_path = create_fixture(fixture_path)
+    os.environ["IP3_RELIABILITY_FIXTURE_PATH"] = str(fixture_path.resolve())
+    expected_identity = _read_fixture_identity(fixture_path)
     report = {"created_at_utc": datetime.now(timezone.utc).isoformat(), "status": "running",
               "scenario": "stop PostgreSQL service while API remains live; restore same container",
-              "synthetic_data_only": True, "external_model_calls": 0,
+              "synthetic_data_only": True, "synthetic_fixture_only": True, "external_model_calls": 0,
+              "fixture_profile": {"paid_orders": 1, "approved_refunds": 1,
+                                  "refund_rate": 0.1, "tenant_copies": 2},
               "planner": "fixed local planner with invocation counter",
+              "fixture_identity": {"data_version": expected_identity[0],
+                                   "data_fingerprint": expected_identity[1]},
               "expected": {"baseline": "200 answered; planner calls 1",
                            "database_down": "502 failed at dataset; model calls 0; run persisted failed",
                            "same_key_replay": "502 same run_id with replay marker; planner count unchanged",
                            "recovery": "200 answered after PostgreSQL restart; planner calls 2"},
-              "steps": {}, "compose_cleanup": False}
+              "steps": {}, "compose_cleanup": True}
     started = time.perf_counter()
+    compose_started = False
+    current_step = "start_postgres"
     try:
-        _wait_ports_available()
-        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        if not DATABASE.is_file():
-            create_multidomain_database(DATABASE)
-        if read_data_identity(DATABASE) != (manifest["data_version"], manifest["data_fingerprint"]):
-            raise RuntimeError("local synthetic multidomain SQLite fixture identity mismatch")
-
+        compose_started = True
         compose("up", "-d", "postgres")
+        current_step = "wait_postgres"
         _wait_postgres()
-        admin_dsn = f"postgresql://postgres:{ADMIN_PASSWORD}@127.0.0.1:55436/insightpilot_ip4"
-        prepare(DATABASE, admin_dsn, APP_ROLE, APP_PASSWORD,
-                ROOT / "docs/postgresql-rls-bootstrap.sql")
+        current_step = "prepare_postgres"
+        _prepare_postgres_in_image()
+        current_step = "start_api"
         compose("up", "-d", "api")
+        current_step = "wait_api"
         _wait_api()
 
+        current_step = "connection_termination_and_recovery"
+        status, connection_probe, _headers = _api(
+            "POST", "/probe/terminate-pool-session", body={})
+        report["steps"]["connection_termination_and_recovery"] = {
+            "http_status": status,
+            "status": connection_probe.get("status"),
+            "error_class": connection_probe.get("error_class"),
+            "failure_code": connection_probe.get("failure_code"),
+            "sqlstate": connection_probe.get("sqlstate"),
+            "backend_terminated": connection_probe.get("backend_terminated"),
+            "disconnect_error_class": connection_probe.get("disconnect_error_class"),
+            "recovery_query_completed": connection_probe.get("recovery_query_completed"),
+            "recovery_backend": connection_probe.get("recovery_backend"),
+            "recovery_attempts": connection_probe.get("recovery_attempts"),
+            "last_recovery_error_class": connection_probe.get("last_recovery_error_class"),
+            "last_recovery_failure_code": connection_probe.get("last_recovery_failure_code"),
+        }
+        if not (status == 200 and connection_probe.get("status") == "passed" and
+                connection_probe.get("backend_terminated") is True and
+                connection_probe.get("recovery_query_completed") is True):
+            raise RuntimeError("pooled PostgreSQL connection termination/recovery failed")
+
+        current_step = "baseline"
         status, baseline, headers = _api("POST", "/analysis", body={"question": QUESTION}, key="baseline")
         calls_after_baseline = _planner_call_count()
         report["steps"]["baseline"] = {**_record(status, baseline, headers),
@@ -152,6 +265,7 @@ def main() -> None:
         if status != 200 or baseline.get("status") != "answered" or calls_after_baseline != 1:
             raise RuntimeError("baseline API query did not pass with one fixed planner invocation")
 
+        current_step = "database_unavailable"
         compose("stop", "postgres")
         status, health, _headers = _api("GET", "/health")
         report["steps"]["api_liveness_during_db_outage"] = {"http_status": status,
@@ -179,6 +293,7 @@ def main() -> None:
                 saved_result.get("model_call_count") == 0 and planning_not_reached):
             raise RuntimeError("database outage did not stop analysis before planner/model invocation")
 
+        current_step = "idempotent_replay_while_down"
         replay_status, replay, replay_headers = _api("POST", "/analysis", body={"question": QUESTION},
                                                        key="db-outage")
         calls_after_replay = _planner_call_count()
@@ -188,6 +303,7 @@ def main() -> None:
                 replay_headers.get("idempotency-replay") == "true" and calls_after_replay == 1):
             raise RuntimeError("outage idempotency replay changed result or invoked planner")
 
+        current_step = "after_database_recovery"
         compose("start", "postgres")
         _wait_postgres()
         direct_status, direct_probe, _headers = _api("GET", "/probe/direct-db")
@@ -198,7 +314,8 @@ def main() -> None:
         _stats_status, pool_after, _headers = _api("GET", "/probe/pool-stats")
         report["steps"]["after_database_recovery"] = {
             **_record(status, recovered, headers), "planner_total_calls": calls_after_recovery,
-            "direct_db_probe_http_status": direct_status, "direct_db_probe": direct_probe,
+            "direct_db_probe_http_status": direct_status,
+            "direct_db_probe_status": direct_probe.get("status"),
             "pool_stats_http_status": pool_status, "pool_stats_before_analysis": pool_before,
             "pool_stats_after_analysis": pool_after}
         if not (status == 200 and recovered.get("status") == "answered" and calls_after_recovery == 2):
@@ -206,30 +323,42 @@ def main() -> None:
         report["status"] = "passed"
     except Exception as exc:
         report["status"] = "failed"
+        report["failed_step"] = current_step
         report["error_class"] = type(exc).__name__
-        detail = str(exc)
-        detail = re.sub(r"postgres(?:ql)?://[^\s\"']+", "[test DSN omitted]", detail)
-        report["error"] = detail[:500] or "no exception text"
-    finally:
-        if report["status"] != "passed":
-            try:
-                logs = compose("logs", "--no-color", "--tail", "60", check=False, timeout=15)
-                detail = (logs.stdout + logs.stderr).replace(ADMIN_PASSWORD, "[test admin password]")
-                detail = detail.replace(APP_PASSWORD, "[test app password]").replace(TOKEN, "[test token]")
-                report["compose_log_tail"] = detail[-12_000:]
-            except Exception as exc:
-                report["compose_log_error_class"] = type(exc).__name__
         try:
-            cleanup = compose("down", "--remove-orphans", check=False, timeout=60)
-            report["compose_cleanup"] = cleanup.returncode == 0
-            if cleanup.returncode:
-                report["cleanup_error"] = f"docker compose down exited with {cleanup.returncode}"
-        except Exception as exc:
-            report["compose_cleanup"] = False
-            report["cleanup_error_class"] = type(exc).__name__
+            report["api_log_error_classes"] = _api_log_error_classes()
+        except Exception:
+            report["api_log_error_classes"] = []
+        diagnostic = getattr(exc, "diag", None)
+        sqlstate = getattr(exc, "sqlstate", None)
+        primary = getattr(diagnostic, "message_primary", None)
+        if sqlstate:
+            report["error_sqlstate"] = sqlstate
+        if primary:
+            report["error_primary"] = str(primary)[:240]
+        report["error"] = "host matrix step failed; diagnostic text omitted"
+    finally:
+        if compose_started:
+            try:
+                cleanup = compose("down", "--remove-orphans", check=False, timeout=60)
+                report["compose_cleanup"] = cleanup.returncode == 0
+                if cleanup.returncode:
+                    report["cleanup_error"] = f"docker compose down exited with {cleanup.returncode}"
+            except Exception as exc:
+                report["compose_cleanup"] = False
+                report["cleanup_error_class"] = type(exc).__name__
         report["elapsed_seconds"] = round(time.perf_counter() - started, 3)
-        OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        OUTPUT.write_text(json.dumps(report, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + chr(10), encoding="utf-8")
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fixture", type=Path, required=True)
+    args = parser.parse_args()
+    report = verify(args.fixture, args.output)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if report["status"] != "passed" or not report["compose_cleanup"]:
         raise SystemExit(1)

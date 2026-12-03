@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "suite_id": "s4-v3-30",
+  "status": "completed",
+  "evidence_kind": "model_runner_preflight_or_aggregate_only",
+  "manifest_sha256": "dd64da4dfcbdea2f69a58e6174bab5f614a21fa759e0798f5fed3dd695a6c1d7",
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "selected_case_count": 4,
+  "rounds_planned": 1,
+  "rounds_completed": 1,
+  "maximum_requests": 8,
+  "actual_requests": 4,
+  "peak_reserve_usd": 0.018816,
+  "project_cap_usd": 15.0,
+  "ledger_snapshot": {
+    "cap_usd": 15.0,
+    "freshness": "current evidence supplied and checked"
+  },
+  "provider_balance": {
+    "checked_at_utc": "2026-12-03T12:22:39.632562+00:00",
+    "sufficient": true,
+    "required_usd": 0.018816
+  },
+  "input_fields": [
+    "question",
+    "candidate_metrics",
+    "allowed_metric_ids"
+  ],
+  "excluded_from_outbound": [
+    "gold",
+    "database_rows",
+    "SQL",
+    "query_results",
+    "API key"
+  ],
+  "gold_access": "hash checked before requests; contents opened by local scorer after all responses",
+  "request_limits": {
+    "max_calls_per_case": 2,
+    "max_wall_seconds_per_case": 30.0,
+    "max_seconds_per_request": 15.0
+  },
+  "query_limits": {
+    "timeout_seconds": 2.0,
+    "max_vm_steps": 250000
+  },
+  "passed_per_round": [
+    4
+  ],
+  "scored_per_round": [
+    4
+  ],
+  "failure_class": null,
+  "model_calls": 4,
+  "runner_source_sha256": "934452bb408d106d136fcc18a0fde4a8477444798f8a8d517877ef9efea0c865",
+  "peak_list_price_estimate_usd": 0.009408,
+  "project_ledger_reserve_satisfied": true
+}

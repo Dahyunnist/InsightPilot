@@ -1,5 +1,19 @@
 # IP-3 学习记录：HTTP 服务与运行边界
 
+## 2026-11-30 合成并发阶梯与幂等恢复
+
+现有隔离 Compose runner 已支持本地合成 SQLite HTTP 的 1/5/20 并发、同键重放、键冲突、PostgreSQL outage/recovery 与连接池恢复；无需新增 harness。安全分支源码 SHA `692c9bb8e2d431390a935859de76d52e88a5b2ea` 上单轮宿主矩阵通过，模型/API 外呼为 0，镜像和 pip 安装层命中本地缓存，未执行镜像拉取。真实采样：并发 1 为 p50/p95 `224.262/224.262 ms`，1/1 成功；并发 5 为 `220.292/227.801 ms`，5/5 成功；并发 20 为 `21.133/274.459 ms`，8 成功、12 个 429、0 个 503。20 并发的统计包含快速返回的 429，不能解读为成功请求延迟或稳定吞吐；这是一轮同步 burst，不代表生产容量或 SLA。
+
+幂等：首次/同键重放均 HTTP 200 且同一 run，换键内容冲突 HTTP 409；PostgreSQL outage 返回 502，同键重放保持相同 run，恢复后查询 HTTP 200。恢复后池 `pool_size=1`、`pool_available=1`、`requests_waiting=0`。三个专用 Compose 项目清理后均为 0 容器、0 网络，未删卷。服务就绪 60 秒、HTTP 请求最长 15 秒、MCP 取消 120 秒、子 runner 清理 30 秒均有界。
+
+脱敏数据与原始 summary/cleanup SHA-256：`reports/ip3-reliability-performance-public-2026-11-30.json`。原始矩阵文件保留于本地未跟踪 `.tmp/`，公开报告省略 run ID、问题、SQL、结果与路径。只采一轮；需重复样本和环境控制后，才能讨论延迟稳定性。
+
+## 2026-11-30 安全发布分支取消重放修复
+
+取消探针为每轮运行生成唯一 `Idempotency-Key`，避免旧的活动 run 让新探针只收到 202、随后观察不到本轮 replay。仅回移 IP-3 合成可靠性 runner 及其测试/Compose 依赖；未包含账本、gold、IP-4 数据或用户报告。既有公共宿主摘要由回归测试校验：运行中 replay 为 202、取消为 202、持久终态为 `cancelled`，三个专用 Compose 项目无容器/网络且不删卷。此前 `2b745d8` 摘要没有记录源码 SHA；本轮须在安全分支提交后重跑矩阵，再保存摘要 SHA 与提交 SHA 的绑定证明，不能追认旧运行绑定当前代码。
+
+定向离线回归：`tests/test_ip3_compose_runner.py`、`tests/test_ip3_reliability_runner.py`、`tests/test_ip3_reliability_matrix.py`、`tests/test_ip3_http_probe.py`、`tests/test_ip3_postgres_fixture.py`、`tests/test_ip3_process_restart_probe.py`、`tests/test_ip3_host_matrix_evidence.py` 共 25 项通过。安全分支提交 `0c0f96e1a7cc91cf352476432336519372d2fa86` 上真实 Docker 合成宿主矩阵通过，summary 将该 SHA 记录为源码身份；取消运行中 replay 202、cancel 202、持久终态 `cancelled`。PostgreSQL outage/recovery 为 502/200，重启后状态为 `interrupted`。清理证明三专用 Compose 项目共 0 容器、0 网络，卷未删除。模型调用为 0。脱敏公开证明及原始 summary/cleanup 的 SHA-256 在 `reports/ip3-reliability-host-public-attestation-2026-11-30.json`；原始产物保留于未跟踪 `.tmp/`。此证据仅覆盖固定 planner 与合成 SQLite/PostgreSQL，不代表 Collector 集成、生产负载或 IP-4 双后端模型评测通过。
+
 ## 2026-11-14 请求超时的持久取消标记
 
 API 请求等待超过 `request_timeout_seconds` 时此前只设置内存取消事件，`/runs/{id}` 的持久记录仍显示 `cancel_requested=false`。现在 504 返回前先尝试写入 RunStore 取消标记，再设置协作事件；若存储暂时不可用，仍发送内存取消信号。新增不启动 ASGI/asyncio 的同步 endpoint 回归：确认 504 后记录为 `running` 且 `cancel_requested=true`，释放固定阻塞 planner 后最终落为 `cancelled`；同一幂等键随后重放返回原 run 的 409，不会二次规划。真实供应商 SDK 是否响应取消信号仍需独立宿主验证；此改动只覆盖 API 与 RunStore 的协作取消语义。
@@ -199,3 +213,65 @@ MCP 日志有取消后的 SSE `ClosedResourceError`，同时记录 session DELET
 发现无效幂等键和同键异题冲突响应缺少 `run_id` / `X-Request-ID`。现两条 422/409 拒绝响应都返回匹配 ID；回归确认不会规划。新增限流回归确认同键重放不消耗新任务额度，下一条无键请求返回 429 与 `Retry-After`；RunStore 启动故障返回 503、带匹配 ID 且不调用规划器。
 
 IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 gold 限制，排除 32 个引用 gold 的模块后运行其余离线测试：`146 passed, 1 skipped, 50 subtests passed`。唯一 skip 为需显式启用 PostgreSQL 的集成测试。无模型请求、无外网、无容器。此结果是 gold-free 子集，不等于完整 `tests/` 全套通过，也不代表生产 SLA。
+
+## 2026-11-30 IP-3 公共 manifest 缺失 ID 校验
+
+宿主矩阵摘要没有 run/trace/span ID。公共 manifest 必须将三项保留为 null，并将 `identifier_status` 标为 `blocked_not_recorded_in_summary`。新增 fail-closed validator 与纯内存合成负例；若把独立 Collector trace 的 run ID 填进矩阵项，或把缺失字段标成 recorded，校验失败。
+
+## 2026-11-30 §8.1 provenance fail-closed 补强
+
+复核发现 IP-3 public manifest validator 只检查 ID，未约束 dataset/split/model/prompt/tool/runtime/scorer 和成本估算字段；宿主公共摘要也未逐项表达这些 provenance 缺口。现 validator 要求矩阵与 Collector 记录都带固定字段集及逐字段状态；来源未记录的值必须为 null+blocked，未知成本必须为 null+blocked/unmeasured。真实存在的 Collector IDs 需标记 recorded，不能借给矩阵记录。公开摘要现显式列出 run/trace/span ID 为 null+blocked，并将 dataset/split/model/prompt/tool/runtime/scorer 与成本估算标为 null+blocked/unmeasured；不从别的运行、报告或目录推断补值。
+
+新增纯合成负例覆盖缺字段、把缺失成本标成 estimated、把未知模型声称 recorded、以及缺数据却声称 dataset 已记录。未读取 Gold、账单或业务查询数据；没有模型调用。此校验只证明公共字段 fail-closed，不增加宿主矩阵的源码/运行身份，也不证明 Collector 集成或 IP-4 评测完成。
+
+## 2026-11-30 取消竞态复核与 HTTP 组件复验
+
+复核发现取消探针已有确定性 gate：worker 进入 planner 后保持运行；探针先观测 gate，再要求同一幂等键重放为 running/202，之后才发取消请求。`test_initial_202_race_after_gate_is_not_mistaken_for_replay` 保留早到的初始 202 为失败；新增 `test_cancel_request_202_is_not_accepted_as_terminal_cancellation`，确保取消接口的 202 不能冒充最终 cancelled。终态仍要求 analysis 409、状态 cancelled、持久状态 cancelled 和 cancel_requested=true；未放宽矩阵门槛。
+
+本轮以本地既有镜像实跑 HTTP 组件，镜像内 `ip3_probe_app.py`、API、RunStore 与 seed 哈希和当前源码匹配。幂等首发/重放 200 且 run_id 相同、重放标记 true，异题冲突 409。取消重放在 gate 持有时为 202，取消请求为 202；释放后终态 HTTP 409/cancelled，RunStore 也是 cancelled。并发 1：1 个 200；并发 5：5 个 200；并发 20：8 个 200、12 个预期 429、0 个 503。模型调用 0。专用容器/网络清理通过，残留均为 0，未删卷。报告留在本机 `.tmp/ip3-cancel-idempotency-rerun-467a740a75644856a90214f53925c4e1/`；未复制原始请求 ID 或查询内容到跟踪文件。
+
+为完整矩阵复跑，可靠性 runner 新增本地镜像模式：只使用已存在镜像，并先比对镜像内关键源码 SHA；Compose 显式使用空 env 文件，避免隐式读取项目 `.env`。PostgreSQL outage verifier 改为把合成 fixture 的数据库准备交给现有应用镜像执行，宿主仅依赖标准库；Compose 只读挂载准备脚本和 bootstrap SQL。本轮用户要求暂停后续 Docker/Compose 测试，因此 DB outage/recovery、process restart 与完整矩阵尚未复跑；这些改动当前只通过离线契约测试，不能宣称完整矩阵通过。
+
+本安全发布线从 `origin/master` 提交 `236379f` 创建。后续 fetch 成功，远端 `master` 仍为该提交；远端尚无 `ip3-manifest-safe-release` 分支。
+
+## 2026-11-30 IP-3 宿主实跑证据与发布边界
+
+真实 Docker 合成宿主矩阵的脱敏摘要：`reports/ip3-reliability-host-public-summary-2026-11-30.json`。原始 summary、HTTP、PostgreSQL、restart 与 cleanup 产物保留在相邻本地工作区 `.tmp/ip3-cancel-retest-elevated-d85acd80051a4e93be474eb3e7aa46ae/`；摘要含各原始文件 SHA-256，可核对本机证据。矩阵状态 passed，取消阶段先观察 running replay 202，再接受取消 202，终态 HTTP 409 / cancelled；清理证明三个专用项目均为 0 容器、0 网络，未删卷。全程模型/API 外呼为 0。
+
+原始矩阵没有记录 `git_sha`，因此摘要把源码身份留为 null/blocked，不能据此宣称该报告绑定到本安全分支。当前发布线仅含 IP-3 manifest validator 与纯合成负例；本轮取消键修复尚未安全移植到这条旧基线。远端 branch 目标不存在，暂不创建/推送，等待把完整 IP-3 probe 支撑代码安全回移并绑定可复现证据。该矩阵为有限合成样本，不证明生产 SLA；IP-4 双后端模型评测仍未完成。
+
+## 2026-12-01 矩阵复跑尝试
+
+取消 replay 的 fail-closed gate 和“初始 202 不能当 replay”回归已在 `56ae041`；本轮 IP-3 取消/runner 定向测试通过。已拉取获批基础镜像：`python:3.12-slim` digest `sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`，`postgres:16-alpine` digest `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d`。
+
+矩阵在应用容器启动前失败：本地没有 `insightpilot-api-probe:latest`，入口要求只用现有应用镜像。本轮没有构建镜像或安装包。失败尝试的 cleanup 报告确认三个专用 Compose 项目均为 0 容器、0 网络；Docker 原有 9 个活动容器未触碰，未删卷。因此没有新的宿主取消验收结果。完整复跑门槛：在允许准备应用镜像依赖后构建镜像，再重跑同一矩阵。
+
+## 2026-12-01 IP-3 完整宿主矩阵复验
+
+修复 PowerShell 5.1 子进程诊断丢失：`Invoke-LoggedProcess` 用隐藏窗口启动进程，等待完成并读取 stdout/stderr 文件；输出先脱敏再归档，失败按真实退出码 fail closed。HTTP probe 与矩阵子进程统一该捕获方式。新增多行 traceback、合成凭据脱敏和非零退出码回归。
+
+矩阵绑定源码提交 `77d570c5f379fc67dbba6abf09225cc370fd836a`，状态 `passed`，`synthetic_only=true`，`model_calls=0`。幂等首发/重放均 200 且 run_id 相同；取消重放先观测 202，取消请求 202，最终状态为 cancelled；并发 1/5/20 分别为 1/0/0、5/0/0、8/12/0 个 200/429/503；PostgreSQL outage/recovery 为 502/200；重启后状态为 interrupted。清理报告确认三个专用 Compose 项目容器和网络均为 0，未删卷。摘要与清理证明：`reports/ip3-reliability-host-public-summary-2026-12-01.json`、`reports/ip3-reliability-host-cleanup-2026-12-01.json`；完整临时证据保留在本地 `.tmp/`，不纳入提交。
+
+离线定向测试 `tests/test_ip3_compose_runner.py tests/test_ip3_reliability_runner.py tests/test_ip3_http_probe.py tests/test_ip3_reliability_matrix.py`：`22 passed`。该矩阵是固定 planner/合成数据的本地 Docker 宿主验证，不证明生产 SLA，也不代表 IP-4 双后端模型评测完成。远端安全分支复核受 Windows OpenSSH `NtCreateDirectoryObject ... 0xC0000022` 阻断；本轮不推送。
+
+## 2026-12-02 IP-3 宿主矩阵复验
+
+从安全分支提交 `c5111dbe981ae4a273bac52d118bc75399162080` 运行完整合成矩阵。状态 `passed`；外部模型/API 调用 0。固定本地 planner 的计数是测试替身调用，不是供应商请求。
+
+并发 1/5/20 分别有 1/1、5/5、8/20 个成功请求；20 并发其余 12 个请求按并发上限返回 429，503 为 0。P95 分别为 190.65、236.568、239.05 ms；所有 26 个请求均与运行记录匹配。最后一个 P95 包含被限流响应。矩阵还验证同键重放、冲突拒绝、取消终态持久化、PostgreSQL 断连/停服后的恢复，以及进程重启后 `interrupted` 与同键 409。
+
+本轮取消探针允许 gate 释放前出现一次初始 202，但随后仍必须确认同键 replay，轮询持久状态直至终态，并要求 `final_terminal_observed=true`、HTTP 409、状态 `cancelled`。这避免把取消请求的 202 当作取消完成。清理检查通过：三个 IP-3 专用 Compose 项目的容器和网络均为 0；卷保留。正式报告 `reports/ip3-reliability-matrix-2026-12-02-r4.json` 只保存合成范围、聚合状态和性能数值，不含 run/trace ID、问题、SQL 或查询结果。原始宿主产物仍留在本机 `.tmp/`，没有纳入提交。
+
+这是绑定单一源码 SHA 的本机合成 Docker 运行，不证明持续吞吐、生产 SLA 或 IP-4 模型效果。20 并发 P95 受 12 个 429 样本影响，不能与成功请求延迟等同。
+
+## 2026-12-02 安全分支复跑与最新报告
+
+根会话在 `7b35444` 上再次运行完整矩阵，状态 passed，模型/API 外呼均为 0。并发 1/5/20 成功数为 1/1、5/5、8/20；429 数为 0/0/12，503 均为 0；P95 为 199.494/199.769/222.405 ms。取消请求先返回 202，之后观察到持久终态 409 `cancelled`；PostgreSQL 故障/恢复为 502/200；重启后状态 `interrupted`。三组专用 Compose 容器和网络均为 0，卷保留。
+
+脱敏报告 `reports/ip3-reliability-matrix-2026-12-02-r5.json` 绑定 `7b35444`，删除全部 run ID 和本机路径，只保留汇总状态、计数、延迟、源码 SHA 与样本限制。完整宿主产物保留在用户临时目录，不纳入仓库。该单次合成运行不代表持续吞吐、模型质量或生产 SLA。
+
+## 2026-12-02 用户宿主 HTTP 矩阵回报
+
+用户回传的汇总 `reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json` 标记为 `passed_as_reported_by_user_host`，来源 `user_host_output`，绑定旧源码 SHA `489d5f676c13f9f53f7182db0e1e68ae8fc1e711`。HTTP 并发 1/5/20 分别成功 1/1、5/5、8/20；20 并发另有 12 个预期限流 429、0 个 503，20/20 请求 ID 匹配。幂等、取消 replay 终态、PostgreSQL outage/recovery、进程重启检查均报告通过。3 个专用项目清理后容器/网络均为 0，卷保留；模型与外部 API 调用均为 0。
+
+这是用户终端摘要，原始 artifact 未在本工作树独立复核；不能声称更晚 HEAD 已重跑。它补充 IP-3 API HTTP 宿主证据，不验证 S7 50k 数据路径、生产 SLA 或持续负载。20 并发 P95 不在此摘要中，不补猜延迟值。

@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "kind": "ip3_synthetic_performance_matrix_public",
+  "status": "passed",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "source_git_sha": "692c9bb8e2d431390a935859de76d52e88a5b2ea",
+  "sample_boundary": "one local Docker Compose run; fixed planner; synthetic SQLite/PostgreSQL; burst latency includes 429 responses; no production/SLA claim",
+  "http_load": [
+    {
+      "concurrency": 1,
+      "requests": 1,
+      "p50_ms": 224.262,
+      "p95_ms": 224.262,
+      "success_count": 1,
+      "http_429_count": 0,
+      "http_503_count": 0
+    },
+    {
+      "concurrency": 5,
+      "requests": 5,
+      "p50_ms": 220.292,
+      "p95_ms": 227.801,
+      "success_count": 5,
+      "http_429_count": 0,
+      "http_503_count": 0
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "p50_ms": 21.133,
+      "p95_ms": 274.459,
+      "success_count": 8,
+      "http_429_count": 12,
+      "http_503_count": 0
+    }
+  ],
+  "idempotency": {
+    "first_status": 200,
+    "replay_status": 200,
+    "same_run_id": true,
+    "conflict_status": 409
+  },
+  "cancellation": {
+    "running_replay_status": 202,
+    "cancel_status": 202,
+    "final_status": "cancelled",
+    "persisted_status": "cancelled"
+  },
+  "postgres": {
+    "outage_http_status": 502,
+    "recovery_http_status": 200,
+    "recovery_query_completed": true,
+    "pool_max": 8,
+    "pool_size_after": 1,
+    "pool_available_after": 1,
+    "requests_waiting_after": 0,
+    "outage_replay_status": 502,
+    "outage_replay_same_run": true
+  },
+  "cleanup": {
+    "status": "passed",
+    "projects": 3,
+    "containers_remaining": 0.0,
+    "networks_remaining": 0.0,
+    "volumes_removed": false
+  },
+  "raw_artifact_sha256": {
+    "summary": "ace90c589cef3f62e4f3867bd66fc269288d04601cb9e3f6620551ca3033b111",
+    "cleanup": "e6583ce63eb2ef90f7ee8e6dbf3497a71e42544f1c177694dc091f9a9ffd3b01",
+    "postgres": "fa68d1de7f8cfad5f6ec034236f649574610a4f7dbfe118184585ea3ff235683"
+  },
+  "content_boundary": {
+    "run_ids_omitted": true,
+    "questions_omitted": true,
+    "sql_and_query_results_omitted": true,
+    "credentials_omitted": true,
+    "absolute_paths_omitted": true
+  }
+}

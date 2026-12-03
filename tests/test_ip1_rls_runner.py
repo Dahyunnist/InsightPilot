@@ -93,6 +93,20 @@ class IP1RlsRunnerTests(unittest.TestCase):
                       postgres_verifier)
         self.assertIn('"postgres_ddl_denied": ddl_denied', postgres_verifier)
 
+    def test_canary_only_stops_before_any_ip4_blind_or_gold_verifier(self):
+        root = Path(__file__).resolve().parents[1]
+        runner = (root / "scripts/run_ip1_rls.ps1").read_text(encoding="utf-8")
+        setup = (root / "scripts/prepare_ip1_rls_canary.py").read_text(encoding="utf-8")
+        self.assertIn("[switch]$CanaryOnly", runner)
+        self.assertIn("Canary-only run requires a new, explicit ArtifactDirectory", runner)
+        self.assertIn("Canary-only artifact directory already exists", runner)
+        self.assertIn("scripts\\prepare_ip1_rls_canary.py", runner)
+        self.assertIn("if ($CanaryOnly)", runner)
+        self.assertLess(runner.index("if ($CanaryOnly)"), runner.index("scripts\\verify_ip4_postgres.py"))
+        self.assertNotIn("prepare_ip4_postgres.py", setup)
+        self.assertNotIn("blind", setup.lower())
+        self.assertNotIn("gold", setup.lower())
+
     def test_rls_runner_parses_with_powershell(self):
         root = Path(__file__).resolve().parents[1]
         host = shutil.which("pwsh") or shutil.which("powershell")

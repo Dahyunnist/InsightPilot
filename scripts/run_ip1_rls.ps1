@@ -1,6 +1,7 @@
 param(
     [switch]$Execute,
     [switch]$ConfirmDatabaseCreation,
+    [switch]$CanaryOnly,
     [string]$ArtifactDirectory
 )
 
@@ -8,7 +9,15 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $compose = Join-Path $root 'docker-compose.ip4.yml'
 $composeProject = 'insightpilot-ip1-host-acceptance'
+$python = if ($env:IP1_PYTHON) { $env:IP1_PYTHON } else { Join-Path $root '.venv\Scripts\python.exe' }
+if ($CanaryOnly -and -not $ArtifactDirectory) {
+    throw 'Canary-only run requires a new, explicit ArtifactDirectory; refusal protects existing reports.'
+}
 $artifactRoot = if ($ArtifactDirectory) { $ArtifactDirectory } else { Join-Path $root 'reports' }
+$artifactRoot = [IO.Path]::GetFullPath($artifactRoot)
+if ($CanaryOnly -and (Test-Path -LiteralPath $artifactRoot)) {
+    throw 'Canary-only artifact directory already exists; refusing to overwrite it.'
+}
 $null = New-Item -ItemType Directory -Path $artifactRoot -Force
 $envNames = @('INSIGHTPILOT_IP4_ADMIN_PASSWORD','INSIGHTPILOT_IP4_ADMIN_DSN',
     'INSIGHTPILOT_IP4_APP_ROLE','INSIGHTPILOT_IP4_APP_PASSWORD','INSIGHTPILOT_IP4_APP_DSN')
@@ -51,12 +60,20 @@ try {
     & docker compose --project-name $composeProject -f $compose exec -T postgres `
         pg_isready -U postgres -d insightpilot_ip4
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL health check failed after Compose readiness.' }
-    & (Join-Path $root '.venv\Scripts\python.exe') scripts\prepare_ip4_postgres.py
-    if ($LASTEXITCODE -ne 0) { throw 'Synthetic PostgreSQL preparation failed.' }
-    $python = Join-Path $root '.venv\Scripts\python.exe'
+    if ($CanaryOnly) {
+        & $python scripts\prepare_ip1_rls_canary.py
+        if ($LASTEXITCODE -ne 0) { throw 'Synthetic canary role setup failed.' }
+    } else {
+        & $python scripts\prepare_ip4_postgres.py
+        if ($LASTEXITCODE -ne 0) { throw 'Synthetic PostgreSQL preparation failed.' }
+    }
     $canaryReport = Join-Path $artifactRoot 'ip1-tenant-rls-canary.json'
     & $python scripts\verify_ip1_rls_canary.py --output $canaryReport
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL tenant RLS canary acceptance failed.' }
+    if ($CanaryOnly) {
+        Write-Output "Synthetic PostgreSQL tenant canary passed without opening IP-4 blind/gold files: $canaryReport"
+        return
+    }
     $postgresReport = Join-Path $artifactRoot 'ip1-ip2-postgres-verification.json'
     & $python scripts\verify_ip4_postgres.py --output $postgresReport
     if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL RLS acceptance failed.' }

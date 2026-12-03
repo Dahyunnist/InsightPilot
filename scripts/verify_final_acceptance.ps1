@@ -6,6 +6,8 @@ $Python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
 $TempTag = [guid]::NewGuid().ToString('N')
 $TempDiagnostic = Join-Path $env:TEMP "insightpilot-ip4-diagnostic-$TempTag.json"
 $TempDomain = Join-Path $env:TEMP "insightpilot-domain-validation-$TempTag.json"
+$TempIP12 = Join-Path $env:TEMP "insightpilot-ip12-acceptance-$TempTag.json"
+$TempIP4Audit = Join-Path $env:TEMP "insightpilot-ip4-audit-$TempTag.json"
 $EnvNames = @(
     'INSIGHTPILOT_IP4_ADMIN_PASSWORD',
     'INSIGHTPILOT_IP4_ADMIN_DSN',
@@ -17,6 +19,8 @@ $OldEnv = @{}
 foreach ($Name in $EnvNames) { $OldEnv[$Name] = [Environment]::GetEnvironmentVariable($Name, 'Process') }
 $ComposeAttempted = $false
 $PushedLocation = $false
+$AcceptancePassed = $false
+$CleanupFailed = $false
 
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
@@ -41,24 +45,31 @@ try {
     $ComposeAttempted = $true
     Invoke-Checked 'docker' @('compose', '-f', $ComposeFile, 'up', '-d', '--wait')
     Invoke-Checked $Python @('scripts/prepare_ip4_postgres.py')
-    Invoke-Checked $Python @('scripts/verify_ip12_postgres_security.py', '--output', 'reports/ip1-ip2-postgres-acceptance-v1.json')
+    Invoke-Checked $Python @('scripts/verify_ip12_postgres_security.py', '--output', $TempIP12)
     Invoke-Checked $Python @('scripts/diagnose_ip4_r01_r02.py', '--output', $TempDiagnostic, '--require-passed')
     Invoke-Checked $Python @('scripts/verify_domain_validation.py', '--output', $TempDomain)
     $FrozenDatabase = Join-Path $ProjectRoot 'data\insightpilot-ip4-v13.sqlite'
     Invoke-Checked $Python @('scripts/prepare_ip4_postgres.py', '--database', $FrozenDatabase)
     Invoke-Checked $Python @('scripts/run_ip4_offline_audit.py', '--database', $FrozenDatabase,
                              '--postgres-dsn', $env:INSIGHTPILOT_IP4_APP_DSN,
-                             '--output', 'reports/ip4-offline-prep-v1-audit.json')
+                             '--output', $TempIP4Audit)
     Invoke-Checked $Python @('scripts/verify_ip4_freeze_seal.py')
     Invoke-Checked $Python @('scripts/verify_release_artifacts.py')
-    Write-Output 'Final acceptance passed. No model API calls were made.'
+    $AcceptancePassed = $true
 }
 finally {
     if ($ComposeAttempted) {
         & docker compose -f $ComposeFile down
-        if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not remove the temporary PostgreSQL container.' }
+        if ($LASTEXITCODE -ne 0) {
+            $CleanupFailed = $true
+            Write-Warning 'Could not remove the temporary PostgreSQL container.'
+        }
     }
-    Remove-Item -LiteralPath $TempDiagnostic, $TempDomain -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $TempDiagnostic, $TempDomain, $TempIP12, $TempIP4Audit `
+        -Force -ErrorAction SilentlyContinue
     foreach ($Name in $EnvNames) { [Environment]::SetEnvironmentVariable($Name, $OldEnv[$Name], 'Process') }
     if ($PushedLocation) { Pop-Location }
 }
+
+if ($CleanupFailed) { throw 'Final acceptance cleanup failed; do not treat this run as passed.' }
+if ($AcceptancePassed) { Write-Output 'Final acceptance passed. No model API calls were made.' }

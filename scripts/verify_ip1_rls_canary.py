@@ -17,9 +17,24 @@ def visible_markers_match_tenant(tenant_id: str | None, markers: list[str],
     return markers == expected.get(tenant_id, [])
 
 
+def canary_passes(observations: dict, roles: dict, backend_pids: list[int],
+                  dml_denied: bool, ddl_denied: bool) -> bool:
+    expected_observations = {"tenant_a", "tenant_b", "tenant_a_reused", "missing", "unknown"}
+    return bool(
+        set(observations) == expected_observations
+        and all(item["visibility_matches_context"] and item["session_role_matches"]
+                and item["effective_role_is_reader"] for item in observations.values())
+        and len(backend_pids) == 3 and backend_pids[0] == backend_pids[1] == backend_pids[2]
+        and len(roles) == 2 and "insightpilot_reader" in roles
+        and all(not item["superuser"] and not item["bypassrls"] for item in roles.values())
+        and dml_denied and ddl_denied
+    )
+
+
 def verify() -> dict:
     try:
         import psycopg
+        from psycopg import sql
         from psycopg_pool import ConnectionPool
     except ImportError:
         raise RuntimeError("Install requirements.txt before PostgreSQL canary verification") from None
@@ -105,13 +120,29 @@ def verify() -> dict:
             }
 
         pids = [observations[key]["backend_pid"] for key in ("tenant_a", "tenant_b", "tenant_a_reused")]
-        passed = (all(item["visibility_matches_context"] and item["session_role_matches"] and
-                      item["effective_role_is_reader"] for item in observations.values())
-                  and pids[0] == pids[1] == pids[2]
-                  and all(not value["superuser"] and not value["bypassrls"] for value in roles.values()))
+        def permission_denied(statement, params=()):
+            with pool.connection() as connection:
+                try:
+                    connection.execute("BEGIN")
+                    connection.execute("SET LOCAL ROLE insightpilot_reader")
+                    connection.execute("SELECT set_config('app.tenant_id', %s, true)", ("tenant-a",))
+                    connection.execute(statement, params)
+                except psycopg.errors.InsufficientPrivilege:
+                    return True
+                finally:
+                    connection.rollback()
+            return False
+
+        dml_denied = permission_denied("DELETE FROM public.ip1_rls_canary WHERE false")
+        ddl_name = "ip1_rls_ddl_probe_" + uuid.uuid4().hex
+        ddl_denied = permission_denied(
+            sql.SQL("CREATE TABLE public.{} (id integer)").format(sql.Identifier(ddl_name)))
+        passed = canary_passes(observations, roles, pids, dml_denied, ddl_denied)
         return {"status": "passed" if passed else "failed", "database": "insightpilot_ip4",
                 "roles": roles, "observations": observations,
-                "pool_connection_reused": pids[0] == pids[1] == pids[2], "model_calls": 0}
+                "pool_connection_reused": pids[0] == pids[1] == pids[2],
+                "read_only": {"dml_denied": dml_denied, "ddl_denied": ddl_denied},
+                "model_calls": 0}
     finally:
         if pool is not None:
             pool.close()

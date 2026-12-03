@@ -6,6 +6,7 @@ import sqlite3
 import time
 from threading import Event
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote
 
 from .sql import CompiledQuery
@@ -66,7 +67,13 @@ def _authorize(action: int, arg1: str | None, arg2: str | None, _database: str |
     return sqlite3.SQLITE_DENY
 
 
-def execute_readonly(database_path: Path, query: CompiledQuery, cancel_event: Event | None = None) -> tuple[list[dict], str]:
+def execute_readonly(
+    database_path: Path,
+    query: CompiledQuery,
+    cancel_event: Event | None = None,
+    *,
+    progress_observer: Callable[[int], None] | None = None,
+) -> tuple[list[dict], str]:
     if cancel_event is not None and cancel_event.is_set():
         raise QueryCancelledError("分析已取消。")
     if not database_path.is_file():
@@ -80,16 +87,23 @@ def execute_readonly(database_path: Path, query: CompiledQuery, cancel_event: Ev
         connection = sqlite3.connect(uri, uri=True, timeout=QUERY_TIMEOUT_SECONDS)
         try:
             connection.execute("PRAGMA query_only = ON")
-            version_row = connection.execute("SELECT value FROM data_meta WHERE key = 'data_version'").fetchone()
-            version = version_row[0] if version_row else "unknown"
-            vm_budget = MAX_VM_STEPS * 20 if version in (
-                "insightpilot-enterprise-v1", "insightpilot-multidomain-v1"
-            ) else MAX_VM_STEPS
+            metadata = dict(connection.execute(
+                "SELECT key,value FROM data_meta WHERE key IN ('data_version','order_count')"
+            ))
+            version = metadata.get("data_version", "unknown")
+            order_count = int(metadata.get("order_count", "0"))
+            # Preserve established allowance for legacy multidomain and smaller S7 fixtures.
+            # The 50,000-order enterprise benchmark uses the documented hard 250,000-step cap.
+            legacy_fixture = (version == "insightpilot-multidomain-v1" or
+                              version == "insightpilot-enterprise-v1" and order_count < 50_000)
+            vm_budget = MAX_VM_STEPS * 20 if legacy_fixture else MAX_VM_STEPS
             deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
             execution_state = {"steps": 0, "timed_out": False, "over_budget": False}
 
             def check_progress() -> int:
                 execution_state["steps"] += PROGRESS_OP_INTERVAL
+                if progress_observer is not None:
+                    progress_observer(execution_state["steps"])
                 if cancel_event is not None and cancel_event.is_set():
                     execution_state["cancelled"] = True
                     return 1

@@ -48,12 +48,23 @@ class SQLiteQueryEngine:
 
     def __init__(self, database_path: Path):
         self.database_path = database_path
+        self.last_vm_instructions = 0
 
     def execute_readonly(self, query: CompiledQuery, *, tenant_id: str | None = None,
                          cancel_event: Any | None = None) -> tuple[list[dict[str, Any]], str]:
         if tenant_id is not None:
             raise QueryExecutionError("SQLite adapter has no tenant isolation contract.")
-        return execute_readonly(self.database_path, query, cancel_event)
+        self.last_vm_instructions = 0
+
+        def observe_vm_instructions(value: int) -> None:
+            self.last_vm_instructions = value
+
+        return execute_readonly(
+            self.database_path,
+            query,
+            cancel_event,
+            progress_observer=observe_vm_instructions,
+        )
 
     def read_data_identity(self, *, tenant_id: str | None = None) -> tuple[str, str | None]:
         if tenant_id is not None:

@@ -1,5 +1,13 @@
 # IP-2：指标目录 v2 与第二业务域
 
+## 2026-11-30 生效期候选筛选门禁
+
+只审阅了 `Metric` 目录、planner 和不读取评测数据的 metadata/version 测试：字段含定义版本、分子/分母、时区、生效日；“退款率”歧义在 planner completion 前澄清。未运行会读取评测材料的完整 catalog audit，也未读取 gold、账单、订单真值或用户数据。
+
+发现一个生效期缺口：当检索返回生效日不同的候选，且查询区间只覆盖较早定义时，planner 仍把尚未生效的候选交给选择器。选择器若选中该候选，系统会在 planner 调用后才澄清，即使另一个候选有效。现在先按所有请求期间的开始日期筛候选；无候选在整个区间有效时，仍于 planner 调用前澄清。合成 `Metric` 回归先复现失败，再验证只向选择器提供有效候选；另有模糊“退款率”零 provider-call 回归。
+
+定向离线测试：`tests/test_metric_versions.py tests/test_ip2_catalog_metadata_contract.py`，11 passed。只用内存合成 metric 与本地 stub，无模型请求、无数据库读取。未运行完整 catalog audit、gold/ledger 测试或 PostgreSQL parity；IP-2 双后端一致性仍不能据此宣称完成。
+
 ## 2026-11-16 目录契约复核
 
 目录审计现检查 definition source 的 Markdown 标题锚点、lineage 表与 `source_tables` 一致性，以及发布的数据版本和支持列表一致。补齐多触点归因、营销 ROI 契约标题，并移除归因指标未使用的 `data_meta.snapshot_at` lineage。检查仅调用内存目录校验，不读取评测集或报告；PostgreSQL parity 仍待真实宿主验收。

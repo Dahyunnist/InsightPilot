@@ -154,7 +154,9 @@ class OpenAICompatiblePlanner:
                                      reason="multiple_metrics")
         if re.search(r"截至.{0,12}(?:当时|当日).{0,12}(?:可见|入库|记录)|(?:当时|当日).{0,12}(?:可见|入库|记录)", q):
             raise NeedsClarification("当前数据没有历史入库快照；请改问退款发生时间或当前口径。")
-        if (any(term in q for term in ("各地区", "按地区", "地区维度", "地区")) and "渠道" in q):
+        explicit_region_group = any(term in q for term in
+                                    ("各地区", "按地区", "地区维度", "分地区", "每个地区"))
+        if explicit_region_group and "渠道" in q:
             raise NeedsClarification("当前一次只支持一个分组维度；请先选地区或渠道。")
         if sum(region in q for region in ("华东", "华南", "华北", "西南")) > 1:
             raise NeedsClarification("当前一次只支持一个地区筛选；请分开查询。")
@@ -247,10 +249,13 @@ class OpenAICompatiblePlanner:
                                      ["approved_refund_order_rate", "approved_refund_amount_rate"], reason)
         if use_metric_retrieval and not candidates:
             raise NeedsClarification("未识别到当前目录支持的指标；请明确业务指标与口径。")
-        if candidates and all(any(period[0] < metric.effective_from for period in source_periods)
-                              for metric in candidates):
+        eligible_candidates = [metric for metric in candidates
+                               if all(period[0] >= metric.effective_from for period in source_periods)]
+        if candidates and not eligible_candidates:
             versions = ", ".join(sorted({metric.effective_from for metric in candidates}))
             raise NeedsClarification(f"所选指标定义自 {versions} 起生效；请提供该日期之后的时间窗。")
+        if candidates:
+            candidates = eligible_candidates
         candidate_ids = [metric.metric_id for metric in candidates]
         allowed_metric_ids = candidate_ids if use_metric_retrieval else list(METRICS)
         try:

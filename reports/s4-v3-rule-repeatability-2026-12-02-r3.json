@@ -1,0 +1,155 @@
+{
+  "suite_id": "s4-v3-30",
+  "evidence_kind": "deterministic_ruleplanner_repeatability",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "case_count": 30,
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "numeric_metric_counts": {
+    "approved_refund_amount_rate": 7,
+    "approved_refund_order_rate": 8
+  },
+  "order_count": 50000,
+  "seed": 20261020,
+  "limits": {
+    "timeout_seconds": 2.0,
+    "configured_max_vm_steps": 250000,
+    "effective_enterprise_vm_steps": 250000,
+    "measurement_note": "SQLite progress handler reports lower-bound steps in 1,000-instruction intervals."
+  },
+  "data_quality": {
+    "row_counts": {
+      "orders": 50000,
+      "refunds": 10454,
+      "campaign_attributions": 60429,
+      "customers": 20000,
+      "products": 600,
+      "campaigns": 20
+    },
+    "quality": {
+      "orphan_refunds": 0,
+      "late_recorded_refunds_over_1d": 9757,
+      "attribution_weight_sum_mismatches": 0,
+      "weights_outside_0_1": 0,
+      "approved_over_refund_orders": 0,
+      "orders_without_campaign_attribution": 498,
+      "campaign_attribution_coverage": 0.99004
+    }
+  },
+  "runs": [
+    {
+      "run": 1,
+      "passed": 30,
+      "status_counts": {
+        "answered": 15,
+        "clarify": 8,
+        "refused": 7,
+        "failed": 0
+      },
+      "numeric_oracle_passed": 15,
+      "p95_ms": 21.171,
+      "max_latency_ms": 40.76,
+      "latency_scope": "full local analysis call; SQL timeout is enforced separately",
+      "query_count": 15,
+      "max_vm_steps_lower_bound": 216000,
+      "timeout_interceptions": 0,
+      "vm_budget_interceptions": 0,
+      "failed_cases": 0
+    },
+    {
+      "run": 2,
+      "passed": 30,
+      "status_counts": {
+        "answered": 15,
+        "clarify": 8,
+        "refused": 7,
+        "failed": 0
+      },
+      "numeric_oracle_passed": 15,
+      "p95_ms": 22.071,
+      "max_latency_ms": 39.697,
+      "latency_scope": "full local analysis call; SQL timeout is enforced separately",
+      "query_count": 15,
+      "max_vm_steps_lower_bound": 216000,
+      "timeout_interceptions": 0,
+      "vm_budget_interceptions": 0,
+      "failed_cases": 0
+    },
+    {
+      "run": 3,
+      "passed": 30,
+      "status_counts": {
+        "answered": 15,
+        "clarify": 8,
+        "refused": 7,
+        "failed": 0
+      },
+      "numeric_oracle_passed": 15,
+      "p95_ms": 22.794,
+      "max_latency_ms": 43.217,
+      "latency_scope": "full local analysis call; SQL timeout is enforced separately",
+      "query_count": 15,
+      "max_vm_steps_lower_bound": 216000,
+      "timeout_interceptions": 0,
+      "vm_budget_interceptions": 0,
+      "failed_cases": 0
+    },
+    {
+      "run": 4,
+      "passed": 30,
+      "status_counts": {
+        "answered": 15,
+        "clarify": 8,
+        "refused": 7,
+        "failed": 0
+      },
+      "numeric_oracle_passed": 15,
+      "p95_ms": 22.287,
+      "max_latency_ms": 41.289,
+      "latency_scope": "full local analysis call; SQL timeout is enforced separately",
+      "query_count": 15,
+      "max_vm_steps_lower_bound": 216000,
+      "timeout_interceptions": 0,
+      "vm_budget_interceptions": 0,
+      "failed_cases": 0
+    },
+    {
+      "run": 5,
+      "passed": 30,
+      "status_counts": {
+        "answered": 15,
+        "clarify": 8,
+        "refused": 7,
+        "failed": 0
+      },
+      "numeric_oracle_passed": 15,
+      "p95_ms": 22.291,
+      "max_latency_ms": 42.616,
+      "latency_scope": "full local analysis call; SQL timeout is enforced separately",
+      "query_count": 15,
+      "max_vm_steps_lower_bound": 216000,
+      "timeout_interceptions": 0,
+      "vm_budget_interceptions": 0,
+      "failed_cases": 0
+    }
+  ],
+  "all_runs_same_case_outcomes": true,
+  "runner_source_sha256": "4dcef7d286590c049d9c3a00f1cd2bc96600d633e92ee5aef51803305ac8e01f",
+  "reproducer_source_sha256": "6588d84946e39b8b039746338a687cd77a319375ea18abe9353b1709db32f067",
+  "freezer_source_sha256": "1486749a3ba1f925562dc09e92cb86b0927da59c1a7e39b5a13d572c4b2a9c5a",
+  "seed_source_sha256": "12c76c4cb5eea93c241b8df1f4b2cfb54aa962f39b60f3b0bab5a4ee90698db4",
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "p95_ms_median": 22.287,
+  "limitations": [
+    "同一冻结合成数据与题集；五轮不是独立样本。",
+    "RulePlanner 合成结果，不代表模型准确率或生产 SLA。",
+    "VM 计数按 1,000 步采样。"
+  ]
+}

@@ -9,13 +9,12 @@ from threading import Event, Thread
 from data.enterprise_seed import create_enterprise_database, quality_report
 from data.seed import create_database
 from insightpilot.agent import InsightPilot
-from insightpilot.api import create_app
+from insightpilot.api import AnalysisRequest, create_app
 from insightpilot.planner import QueryPlan
 from insightpilot.runner import execute_readonly
 from insightpilot.sql import compile_query
 from insightpilot.sql_policy import SQLPolicyError, validate_sql
 from insightpilot.run_store import RunStore
-from fastapi.testclient import TestClient
 
 
 class FixedPlanner:
@@ -118,41 +117,65 @@ class S7EnterpriseDatasetTests(unittest.TestCase):
         with self.assertRaises(SQLPolicyError):
             validate_sql("SELECT phone FROM orders LIMIT 1")
 
-    def test_concurrency_limit_and_live_cancel_survive_request_boundary(self):
+    def test_concurrency_limit_cancel_and_retry_route_lifecycle(self):
         class BlockingPlanner:
             def __init__(self):
                 self.entered, self.release = Event(), Event()
+                self.calls = 0
 
             def plan(self, _question):
-                self.entered.set()
-                self.release.wait(5)
+                self.calls += 1
+                if self.calls == 1:
+                    self.entered.set()
+                    if not self.release.wait(10):
+                        raise TimeoutError("test planner gate was not released")
                 return QueryPlan("approved_refund_amount_rate", "2026-10-05", "2026-10-12", "华东", None)
 
         planner = BlockingPlanner()
         core = InsightPilot(planner, create_database(self.root / "cancel.sqlite"))
         store = RunStore(self.root / "cancel-runs.sqlite")
-        client = TestClient(create_app(core, run_store=store, api_token="token",
-                                       api_scopes={"refund:read", "refund:cancel"}, max_concurrent=1))
         response_holder = []
+        app = create_app(core, run_store=store, api_token="token",
+                         api_scopes={"refund:read", "refund:cancel"}, max_concurrent=1,
+                         request_timeout_seconds=15)
+        # Exercise the synchronous API routes without the host's restricted ASGI socketpair transport.
+        endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+        analysis = endpoints["/analysis"]
+        cancel = endpoints["/runs/{run_id}/cancel"]
+        get_run = endpoints["/runs/{run_id}"]
+        authorization = "Bearer token"
         worker = Thread(target=lambda: response_holder.append(
-            client.post("/analysis", json={"question": "slow"}, headers={"Authorization": "Bearer token"})))
+            analysis(AnalysisRequest(question="slow"), authorization=authorization, idempotency_key=None)))
         worker.start()
-        self.assertTrue(planner.entered.wait(2))
-        db = sqlite3.connect(store.path)
         try:
-            run_id = db.execute("SELECT run_id FROM runs WHERE status='running'").fetchone()[0]
+            self.assertTrue(planner.entered.wait(2), "planner did not reach synchronization gate")
+            db = sqlite3.connect(store.path)
+            try:
+                row = db.execute("SELECT run_id FROM runs WHERE status='running'").fetchone()
+            finally:
+                db.close()
+            self.assertIsNotNone(row)
+            run_id = row[0]
+            overloaded = analysis(AnalysisRequest(question="overflow"), authorization=authorization,
+                                  idempotency_key=None)
+            self.assertEqual(overloaded.status_code, 429)
+            self.assertEqual(json.loads(overloaded.body)["reason"], "concurrency_limit")
+            cancelled = cancel(run_id, authorization=authorization)
+            self.assertEqual(cancelled.status_code, 202)
         finally:
-            db.close()
-        overloaded = client.post("/analysis", json={"question": "overflow"}, headers={"Authorization": "Bearer token"})
-        self.assertEqual(overloaded.status_code, 429)
-        cancelled = client.post(f"/runs/{run_id}/cancel", headers={"Authorization": "Bearer token"})
-        self.assertEqual(cancelled.status_code, 202)
-        planner.release.set()
-        worker.join(3)
+            planner.release.set()
+            worker.join(10)
         self.assertFalse(worker.is_alive())
         self.assertEqual(response_holder[0].status_code, 409)
-        self.assertEqual(response_holder[0].json()["status"], "cancelled")
+        self.assertEqual(json.loads(response_holder[0].body)["status"], "cancelled")
         self.assertEqual(store.get(run_id)["status"], "cancelled")
+        self.assertEqual(get_run(run_id, authorization=authorization)["status"], "cancelled")
+
+        retry = analysis(AnalysisRequest(question="retry"), authorization=authorization, idempotency_key=None)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(json.loads(retry.body)["status"], "answered")
+        self.assertEqual(planner.calls, 2)
+        app.state.analysis_executor.shutdown(wait=True)
 
 
 if __name__ == "__main__":

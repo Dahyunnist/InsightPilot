@@ -102,6 +102,84 @@ def validate_ip3_otel_run_evidence(value: dict[str, Any]) -> list[str]:
     return errors
 
 
+def validate_ip3_public_run_manifest(value: dict[str, Any]) -> list[str]:
+    """Fail closed when public run identity or provenance is absent or mislabeled."""
+    if not isinstance(value, dict):
+        return ["public manifest must be an object"]
+    runs = value.get("runs")
+    if not isinstance(runs, list):
+        return ["runs must be a list"]
+    matrix = next((run for run in runs if isinstance(run, dict)
+                   and run.get("run_kind") == "reliability_matrix"), None)
+    collector = next((run for run in runs if isinstance(run, dict)
+                      and run.get("run_kind") == "otel_collector_trace_acceptance"), None)
+    errors = []
+    if matrix is None or collector is None:
+        return ["reliability matrix and Collector run records are required"]
+    required_ids = {"run_id", "trace_id", "span_id"}
+    for run in (matrix, collector):
+        identifiers = run.get("identifiers")
+        if not isinstance(identifiers, dict) or set(identifiers) != required_ids:
+            errors.append(f"{run.get('run_kind')} identifiers must have fixed run/trace/span fields")
+        else:
+            for field, item in identifiers.items():
+                if item is not None and (not isinstance(item, str) or not item.strip()):
+                    errors.append(f"{run.get('run_kind')} {field} must be non-empty or null")
+                if run.get("identifier_status") == "blocked_not_recorded_in_summary" and item is not None:
+                    errors.append(f"blocked {run.get('run_kind')} {field} must remain null")
+        if run.get("identifier_status") == "blocked_not_recorded_in_summary":
+            if not isinstance(identifiers, dict) or any(item is not None for item in identifiers.values()):
+                errors.append(f"blocked {run.get('run_kind')} identifiers must all be null")
+        elif run.get("identifier_status") != "recorded":
+            if run is matrix:
+                errors.append("missing reliability matrix identifiers require blocked status")
+            else:
+                errors.append(f"{run.get('run_kind')} identifiers require recorded or blocked status")
+        elif not isinstance(identifiers, dict) or any(item is None for item in identifiers.values()):
+            if run is matrix:
+                errors.append("missing reliability matrix identifiers require blocked status")
+            else:
+                errors.append(f"recorded {run.get('run_kind')} identifiers cannot be null")
+
+        provenance = run.get("provenance")
+        fields = {
+            "dataset_id", "dataset_sha256", "split", "model_id", "prompt_sha256",
+            "tool_schema_sha256", "runtime_digest_sha256", "scorer_sha256", "cost_estimate_usd",
+        }
+        if not isinstance(provenance, dict) or set(provenance) != fields | {"field_status", "cost_status"}:
+            errors.append(f"{run.get('run_kind')} provenance must have fixed §8.1 fields and statuses")
+            continue
+        statuses = provenance.get("field_status")
+        if not isinstance(statuses, dict) or set(statuses) != fields:
+            errors.append(f"{run.get('run_kind')} provenance field_status must cover every §8.1 field")
+            continue
+        for field in fields - {"cost_estimate_usd"}:
+            item = provenance[field]
+            state = statuses[field]
+            if item is None:
+                if state not in {"blocked", "not_applicable"}:
+                    errors.append(f"null {run.get('run_kind')} {field} requires blocked or not_applicable status")
+            elif not isinstance(item, str) or not item.strip() or state != "recorded":
+                errors.append(f"{run.get('run_kind')} {field} requires a non-empty value and recorded status")
+        cost = provenance["cost_estimate_usd"]
+        cost_state = statuses["cost_estimate_usd"]
+        cost_status = provenance["cost_status"]
+        if cost is None:
+            if cost_state != "blocked" or cost_status != "unmeasured":
+                errors.append(f"null {run.get('run_kind')} cost estimate requires blocked/unmeasured status")
+        elif (not isinstance(cost, (int, float)) or isinstance(cost, bool) or cost < 0
+              or cost_state != "recorded" or cost_status not in {"measured", "estimated", "not_applicable"}):
+            errors.append(f"{run.get('run_kind')} cost estimate or status is invalid")
+
+    identifiers = matrix.get("identifiers")
+    collector_ids = collector.get("identifiers")
+    if isinstance(identifiers, dict) and isinstance(collector_ids, dict):
+        for field in required_ids:
+            if identifiers.get(field) is not None and identifiers.get(field) == collector_ids.get(field):
+                errors.append(f"Collector {field} cannot stand in for reliability matrix {field}")
+    return errors
+
+
 def build_ip3_otel_run_evidence(
     root: Path,
     *,

@@ -4,7 +4,7 @@ services:
     pull_policy: never
     command: ["python", "/workspace/scripts/ip3_probe_app.py"]
     ports:
-      - "127.0.0.1:58081:8080"
+      - "127.0.0.1:${IP3_RESTART_API_PORT:-58081}:8080"
     volumes:
       - ./insightpilot:/workspace/insightpilot:ro
       - ./data:/workspace/data:ro

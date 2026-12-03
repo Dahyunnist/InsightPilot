@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "artifact_type": "ip3_synthetic_host_reliability_matrix",
+  "status": "passed",
+  "run_date_local": "2026-12-02",
+  "source": {
+    "commit": "955133a2258e6155e9886ff37d47443f1395419c",
+    "files_sha256": {
+      "scripts/probe_ip3_http.py": "4886f3b43120f76032e4b1baa4472f71b3d6ff556c109eb7581c563616f0756b",
+      "scripts/run_ip3_reliability_matrix.ps1": "97f12349254ae8d4868b2ad47134db44766d4368ebcb8b8432a819ded94f742c",
+      "docker-compose.ip3.yml": "09035e8afd9c06080bf7713db3da76dceffc7960b7f05241aa3a69848d3ed55a"
+    }
+  },
+  "synthetic_only": true,
+  "model_calls": 0,
+  "external_api_calls": 0,
+  "sample_boundary": "One finite Windows Docker Desktop host run; fixed planner; synthetic SQLite and PostgreSQL fixtures; concurrency burst only; no production or SLA claim.",
+  "http_concurrency": [
+    {
+      "concurrency": 1,
+      "requests": 1,
+      "p50_ms": 177.984,
+      "p95_ms": 177.984,
+      "success_count": 1,
+      "http_429_count": 0,
+      "http_429_reasons": {},
+      "http_503_count": 0,
+      "request_id_match_count": 1
+    },
+    {
+      "concurrency": 5,
+      "requests": 5,
+      "p50_ms": 180.538,
+      "p95_ms": 184.215,
+      "success_count": 5,
+      "http_429_count": 0,
+      "http_429_reasons": {},
+      "http_503_count": 0,
+      "request_id_match_count": 5
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "p50_ms": 11.649,
+      "p95_ms": 201.175,
+      "success_count": 8,
+      "http_429_count": 12,
+      "http_429_reasons": {
+        "concurrency_limit": 12
+      },
+      "http_503_count": 0,
+      "request_id_match_count": 20
+    }
+  ],
+  "idempotency": {
+    "first_status": 200,
+    "replay_status": 200,
+    "same_run_id": true,
+    "conflict_status": 409
+  },
+  "cancellation": {
+    "running_replay_status": 202,
+    "replay_header": "true",
+    "cancel_status": 202,
+    "final_http_status": 409,
+    "final_status": "cancelled",
+    "persisted_status": "cancelled",
+    "cancel_requested": true
+  },
+  "postgres": {
+    "connection_recovery": "passed",
+    "disconnect_error_class": "AdminShutdown",
+    "database_outage_http_status": 502,
+    "database_recovery_http_status": 200
+  },
+  "process_restart": {
+    "container_id_stable": true,
+    "recovered_status": "interrupted",
+    "retry_http_status": 409
+  },
+  "cleanup": {
+    "status": "passed",
+    "projects": [
+      {
+        "project": "insightpilot-ip3-compose",
+        "containers": 0,
+        "networks": 0,
+        "empty": true
+      },
+      {
+        "project": "insightpilot-ip3-db-outage",
+        "containers": 0,
+        "networks": 0,
+        "empty": true
+      },
+      {
+        "project": "insightpilot-ip3-restart",
+        "containers": 0,
+        "networks": 0,
+        "empty": true
+      }
+    ],
+    "volumes_deleted": false
+  },
+  "raw_artifact_sha256": {
+    "summary.json": "ea630510c34a93b53d7dbe21d9b3eca0c4c2366e1f0fc5dcd8b4cd063d87163f",
+    "cleanup.json": "e6583ce63eb2ef90f7ee8e6dbf3497a71e42544f1c177694dc091f9a9ffd3b01",
+    "postgres.json": "6a37d0dac07e3c5eb8c0737da204cfe0eed0f2fd56e82f12109bc67527daedba",
+    "restart.json": "b67e66d57b99f69eb30777312719a2da37b9ae1e44ed1ba3b37f3fef9f7fcc00",
+    "http\\ip3-compose-http.json": "6bf11f7efa0b2c0c49a1f2177ef399b7bb947f6b32b0f099116d95cd78e83133"
+  },
+  "reproduction": ".\\scripts\\run_ip3_reliability_matrix.ps1 -Execute -ConfirmSyntheticMatrix -ArtifactDirectory <new-temp-directory>"
+}

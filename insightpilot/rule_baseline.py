@@ -41,7 +41,7 @@ class RulePlanner:
 
         if "截至" in q and any(word in q for word in ("当时", "可见", "入库", "记录")):
             raise NeedsClarification("合成规则基线不支持历史入库快照。")
-        if ("地区" in q and "渠道" in q) or sum(region in q for region in REGION_VALUES) > 1:
+        if sum(region in q for region in REGION_VALUES) > 1:
             raise NeedsClarification("一次只接受一个分组维度和一个地区筛选。")
 
         raw_dates = re.findall(r"\d{4}-\d{2}-\d{2}", q)

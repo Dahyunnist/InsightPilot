@@ -1,0 +1,20 @@
+{
+  "suite_id": "s4-v3-30",
+  "case_count": 30,
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "order_count": 50000,
+  "labels_path": ".tmp/s4-v3-30/labels.json",
+  "labels_sha256": "263c3c9dcd98a229a8e199309d36cdb1ef223d6d17430fbfdc11bd2e63fc3bad",
+  "gold_path": ".tmp/s4-v3-30/gold.json",
+  "database_path": ".tmp/s4-v3-30/enterprise-50k-250k.sqlite",
+  "synthetic_only": true,
+  "model_calls": 0
+}

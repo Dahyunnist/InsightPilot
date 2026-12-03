@@ -21,6 +21,19 @@ class S5SemanticTests(unittest.TestCase):
         self.assertTrue(amount["freshness"])
         json.dumps(catalog, ensure_ascii=False)
 
+    def test_catalog_serialization_is_deterministic_and_publishes_all_required_data_versions(self):
+        catalog = catalog_document()
+        serialized = json.dumps(catalog, ensure_ascii=False, indent=2)
+        self.assertEqual(serialized, json.dumps(catalog_document(), ensure_ascii=False, indent=2))
+        metric_ids = [metric["metric_id"] for metric in catalog["metrics"]]
+        self.assertEqual(metric_ids, sorted(set(metric_ids)))
+        published_versions = set(catalog["data_contract_versions"])
+        required_versions = {
+            version for metric in METRICS.values() for version in metric.required_data_versions
+        }
+        self.assertTrue(required_versions <= published_versions)
+        self.assertIn(catalog["data_contract_version"], published_versions)
+
     def test_marketing_roi_has_versioned_domain_lineage_and_retrieval(self):
         roi = METRICS["marketing_net_roi"]
         self.assertEqual(roi.business_domain, "营销 ROI")

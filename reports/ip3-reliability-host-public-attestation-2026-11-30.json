@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "ip3_synthetic_host_matrix_attestation",
+  "status": "passed",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "source_git_sha": "0c0f96e1a7cc91cf352476432336519372d2fa86",
+  "cancellation": {
+    "running_replay_status": 202,
+    "replay_header": "true",
+    "cancel_status": 202,
+    "final_http_status": 409,
+    "final_status": "cancelled",
+    "persisted_status": "cancelled",
+    "cancel_requested": true
+  },
+  "postgres": {
+    "outage_http_status": 502,
+    "recovery_http_status": 200,
+    "connection_recovery": true
+  },
+  "process_restart": {
+    "recovered_status": "interrupted",
+    "retry_status": 409
+  },
+  "cleanup": {
+    "status": "passed",
+    "projects": 3,
+    "containers_remaining": 0.0,
+    "networks_remaining": 0.0,
+    "volumes_removed": false
+  },
+  "raw_artifact_sha256": {
+    "summary": "afb53dea5685f1561f527fa91d009944d91f4b03907babecff554f49a2b7203e",
+    "cleanup": "e6583ce63eb2ef90f7ee8e6dbf3497a71e42544f1c177694dc091f9a9ffd3b01"
+  },
+  "content_boundary": {
+    "run_ids_omitted": true,
+    "questions_omitted": true,
+    "sql_and_query_results_omitted": true,
+    "gold_and_ledger_omitted": true,
+    "credentials_omitted": true,
+    "absolute_paths_omitted": true
+  }
+}

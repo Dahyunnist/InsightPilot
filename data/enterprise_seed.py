@@ -42,8 +42,10 @@ CREATE TABLE campaign_attributions(
 );
 CREATE TABLE data_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE INDEX idx_orders_time_region ON orders(ordered_at,region);
+CREATE INDEX idx_orders_status_time_region ON orders(status,ordered_at,region,product_id,paid_amount_cents);
 CREATE INDEX idx_refunds_event ON refunds(refunded_at,status,order_id);
 CREATE INDEX idx_refunds_order ON refunds(order_id,status);
+CREATE INDEX idx_refunds_approved_order_amount ON refunds(status,order_id,amount_cents);
 CREATE INDEX idx_attribution_order ON campaign_attributions(order_id);
 """
 

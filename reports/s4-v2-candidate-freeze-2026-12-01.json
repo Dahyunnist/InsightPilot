@@ -1,0 +1,25 @@
+{
+  "suite_id": "insightpilot-s4-synthetic-v2-candidate",
+  "status": "candidate_frozen_product_evaluation_blocked",
+  "case_count": 30,
+  "counts": {
+    "numeric": 15,
+    "ambiguity": 8,
+    "refusal": 7
+  },
+  "blind_sha256": "60705ee6186f594ca0bc8fc5645ab0961eed7d912417e5ead931cf005a58e6c0",
+  "labels_sha256": "ad96d4674e1689129ec432df8bfb817852e6c7dd7b7db8815a726f6b15a6062d",
+  "gold_delta_sha256": "432553de375dadbca8d6738adf7ab5b0fb44a6eaef70eefca23701b02adf70e5",
+  "gold_delta_path": ".tmp/s4-v2-candidate/gold-delta.jsonl",
+  "labels_path": ".tmp/s4-v2-candidate/labels.jsonl",
+  "database_version": "insightpilot-enterprise-v1",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "database_seed": 20261020,
+  "order_count": 50000,
+  "synthetic_only": true,
+  "model_calls": 0,
+  "product_eval_status": "blocked_sqlglot_unavailable",
+  "product_eval_blocker": "sqlglot dependency unavailable; secure product query path not executed",
+  "performance_measurements": null,
+  "scope": "30 synthetic questions; inherited 22 question texts; one added numeric oracle; no model performance claim"
+}
