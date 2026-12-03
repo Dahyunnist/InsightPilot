@@ -19,6 +19,8 @@ $OldEnv = @{}
 foreach ($Name in $EnvNames) { $OldEnv[$Name] = [Environment]::GetEnvironmentVariable($Name, 'Process') }
 $ComposeAttempted = $false
 $PushedLocation = $false
+$AcceptancePassed = $false
+$CleanupFailed = $false
 
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
@@ -53,15 +55,21 @@ try {
                              '--output', $TempIP4Audit)
     Invoke-Checked $Python @('scripts/verify_ip4_freeze_seal.py')
     Invoke-Checked $Python @('scripts/verify_release_artifacts.py')
-    Write-Output 'Final acceptance passed. No model API calls were made.'
+    $AcceptancePassed = $true
 }
 finally {
     if ($ComposeAttempted) {
         & docker compose -f $ComposeFile down
-        if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not remove the temporary PostgreSQL container.' }
+        if ($LASTEXITCODE -ne 0) {
+            $CleanupFailed = $true
+            Write-Warning 'Could not remove the temporary PostgreSQL container.'
+        }
     }
     Remove-Item -LiteralPath $TempDiagnostic, $TempDomain, $TempIP12, $TempIP4Audit `
         -Force -ErrorAction SilentlyContinue
     foreach ($Name in $EnvNames) { [Environment]::SetEnvironmentVariable($Name, $OldEnv[$Name], 'Process') }
     if ($PushedLocation) { Pop-Location }
 }
+
+if ($CleanupFailed) { throw 'Final acceptance cleanup failed; do not treat this run as passed.' }
+if ($AcceptancePassed) { Write-Output 'Final acceptance passed. No model API calls were made.' }
