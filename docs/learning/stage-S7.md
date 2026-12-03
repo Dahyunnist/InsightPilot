@@ -80,6 +80,12 @@ S7 完成。进入系统性并发/故障评测前，固定上述 holdout，不�
 
 S7 取消/限流/重试回归已改为事件门控，并直接调用 FastAPI 同步路由；本机定向测试通过。该测试证明路由、RunStore 终态和执行容量恢复，不证明 HTTP 传输。
 
-本机尝试以 Uvicorn 绑定 `127.0.0.1` 并用 `urllib` 请求合成 `/health`。监听 socket 创建成功，但 Uvicorn 在 3 秒启动期限内未进入 started；连接请求以 Windows `WinError 10013`（套接字权限被拒）失败。此前 TestClient 也阻塞于 Windows Proactor 的 socketpair 初始化。故本机 OS/socket 权限阻止真实 HTTP 集成复验；没有改生产代码绕过限制，没有调用模型或使用 Docker。真实 HTTP 并发取消、幂等重放仍待允许 loopback/socketpair 的宿主验收，不可标为通过。
+本机尝试以 Uvicorn 绑定 `127.0.0.1` 并用 `urllib` 请求合成 `/health`。监听 socket 创建成功，但 Uvicorn 在 3 秒启动期限内未进入 started；连接请求以 Windows `WinError 10013`（套接字权限被拒）失败。此前 TestClient 也阻塞于 Windows Proactor 的 socketpair 初始化。该失败证明本机独立 Uvicorn/TestClient harness 受 socket 权限限制，不覆盖已有用户宿主 HTTP 矩阵证据；没有改生产代码绕过限制，没有调用模型或使用 Docker。
 
-补充验证：当前项目 Python 3.14.5 下，最小 FastAPI TestClient `/health` 请求在有界等待内未返回；显式切换 Windows Selector event loop policy 仍阻塞。备用 Python 3.11 环境缺 FastAPI，无法交叉验证。故本轮未新增会挂起的 TestClient 回归；现有直接路由测试仅覆盖请求处理函数语义，HTTP 请求/响应与并发时序仍待宿主验证。
+补充验证：当前项目 Python 3.14.5 下，最小 FastAPI TestClient `/health` 请求在有界等待内未返回；显式切换 Windows Selector event loop policy 仍阻塞。备用 Python 3.11 环境缺 FastAPI，无法交叉验证。故本机未新增会挂起的 TestClient 回归；现有直接路由测试仅覆盖请求处理函数语义。
+
+## 2026-12-03 宿主 HTTP 证据对账
+
+另有 2026-12-02 用户宿主真实 HTTP 矩阵摘要 [`r6 user-host`](../../reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json)：状态为 `passed_as_reported_by_user_host`，源码 SHA `489d5f676c13f9f53f7182db0e1e68ae8fc1e711`。摘要记录 HTTP 并发 1/5/20（1/1、5/5、8/20 成功，后者 12 个并发上限 429）、幂等、取消终态、PostgreSQL 中断恢复和进程重启均通过；3 个专用 Compose 项目清理后容器/网络为 0，卷未删，模型/API 外呼为 0。
+
+因此，IP-3 API 的真实 HTTP 宿主矩阵有通过证据；本机 TestClient/Uvicorn 探针仍因权限失败。摘要来自用户终端，原始 artifact 未在本工作树独立复核，只绑定旧源码 SHA，不代表更晚 HEAD、S7 50k 数据路径、生产 SLA 或持续负载已验收。

@@ -11,6 +11,7 @@ SUMMARY = ROOT / "reports/ip3-reliability-host-public-summary-2026-11-30.json"
 WINDOWS_ABSOLUTE_PATH = re.compile(r"(?i)(?<![A-Za-z0-9])[A-Z]:[\\/][^\s\"'<>|?*]+")
 ATTESTATION = ROOT / "reports/ip3-reliability-host-public-attestation-2026-11-30.json"
 LATEST_HOST_REPORT = ROOT / "reports/ip3-reliability-matrix-2026-12-02-r2.json"
+USER_HOST_REPORT = ROOT / "reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json"
 UUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
 
@@ -70,6 +71,29 @@ class IP3HostMatrixEvidenceTests(unittest.TestCase):
         self.assertEqual(report["cancellation"]["final_status"], "cancelled")
         self.assertEqual(report["cleanup"]["status"], "passed")
         self.assertTrue(all(project["empty"] for project in report["cleanup"]["projects"]))
+        self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
+        self.assertIsNone(UUID.search(content))
+
+    def test_user_host_summary_proves_http_checks_without_overstating_scope(self):
+        content = USER_HOST_REPORT.read_text(encoding="utf-8")
+        report = json.loads(content)
+        self.assertEqual(report["status"], "passed_as_reported_by_user_host")
+        self.assertEqual(report["evidence_source"], "user_host_output")
+        self.assertEqual(report["source_identity"]["git_sha"],
+                         "489d5f676c13f9f53f7182db0e1e68ae8fc1e711")
+        self.assertIs(report["data_scope"]["synthetic_only"], True)
+        self.assertEqual(report["data_scope"]["external_model_calls"], 0)
+        self.assertEqual(report["data_scope"]["external_api_calls"], 0)
+        self.assertEqual([row["success_count"] for row in report["http_concurrency"]], [1, 5, 8])
+        self.assertEqual([row["http_429_count"] for row in report["http_concurrency"]], [0, 0, 12])
+        self.assertTrue(all(value == "passed" for value in report["checks"].values()))
+        cleanup = report["cleanup"]
+        self.assertEqual(cleanup["status"], "passed_as_reported_by_user_host")
+        self.assertEqual(cleanup["dedicated_projects"], 3)
+        self.assertEqual(cleanup["remaining_containers"], 0)
+        self.assertEqual(cleanup["remaining_networks"], 0)
+        self.assertIs(cleanup["volumes_deleted"], False)
+        self.assertTrue(any("artifact未在本工作树独立复核" in item for item in report["limitations"]))
         self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
         self.assertIsNone(UUID.search(content))
 
