@@ -75,3 +75,9 @@ planner 只收到盲测问题和候选语义定义。`build_enterprise_gold.py` 
 ## 停止点
 
 S7 完成。进入系统性并发/故障评测前，固定上述 holdout，不用当前 gold 反复调参。
+
+## 2026-12-03 本地 HTTP 传输复验
+
+S7 取消/限流/重试回归已改为事件门控，并直接调用 FastAPI 同步路由；本机定向测试通过。该测试证明路由、RunStore 终态和执行容量恢复，不证明 HTTP 传输。
+
+本机尝试以 Uvicorn 绑定 `127.0.0.1` 并用 `urllib` 请求合成 `/health`。监听 socket 创建成功，但 Uvicorn 在 3 秒启动期限内未进入 started；连接请求以 Windows `WinError 10013`（套接字权限被拒）失败。此前 TestClient 也阻塞于 Windows Proactor 的 socketpair 初始化。故本机 OS/socket 权限阻止真实 HTTP 集成复验；没有改生产代码绕过限制，没有调用模型或使用 Docker。真实 HTTP 并发取消、幂等重放仍待允许 loopback/socketpair 的宿主验收，不可标为通过。
