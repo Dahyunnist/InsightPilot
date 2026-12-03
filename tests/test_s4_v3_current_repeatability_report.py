@@ -74,6 +74,8 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
         for text in (readme, stage):
             self.assertIn(values, text)
             self.assertIn("reports/s4-v3-rule-repeatability-2026-12-02-r3.json", text)
+            self.assertIn("python scripts/reproduce_s4_v3_rule.py`", text)
+            self.assertNotIn("--output reports/s4-v3-rule-repeatability-2026-12-02-r3.json", text)
         self.assertRegex(values, re.compile(r"^[0-9]+(?:\.[0-9]+)?(?:, [0-9]+(?:\.[0-9]+)?){4}$"))
 
     def test_business_boundary_rejects_free_text_to_sql(self):
