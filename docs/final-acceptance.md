@@ -34,7 +34,7 @@
 | 旧 IP4 模型结果 | `reports/ip4-model-blind-verification.json` | tenant-a 10/12；R01/R02 在 query 阶段失败 |
 | R01/R02 开发诊断 | `reports/ip4-r01-r02-dev-diagnostic.json` | RulePlanner 在 SQLite 与两个 PG tenant 均通过；RLS scope 探针 |
 | IP-1/IP-2 PostgreSQL 权限验收 | `reports/ip1-ip2-postgres-acceptance-v1.json` | reader 列授权、8 表 RLS、跨租户、敏感列、DDL/DML、注入、边界、上下文清理、超时与池恢复 |
-| IP-3 HTTP 压测 | `reports/ip3-http-acceptance-v1.json`、`reports/ip3-local-recheck-2026-11-15.json` | 宿主 Compose 真实 HTTP 与 MCP 取消合成复验通过；短突发非持续负载，0 模型调用 |
+| IP-3 HTTP 压测 | `reports/ip3-http-acceptance-v1.json`、`reports/ip3-local-recheck-2026-11-15.json`、`reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json` | r6 是用户终端回报，状态 `passed_as_reported_by_user_host`，绑定 SHA `489d5f676c13f9f53f7182db0e1e68ae8fc1e711`；宿主 HTTP 并发/幂等/取消及故障恢复报告通过，合成固定 planner、0 模型调用。原始 artifact 未在工作树独立复核，不外推更晚 HEAD 或生产负载 |
 | IP-4 独立集比较 | `reports/ip4-stage-comparison-v1.json` | 冻结哈希、双后端规则基线、历史消融、拒答/误接受与样本限制 |
 | IP-4 同题检索消融 | `reports/ip4-retrieval-ablation-model.json` | 22 道合成题；检索开 21/22、关 10/22；42 次请求，峰值估价 `$0.0401622`；不外推生产 |
 | IP-4 v8 离线预登记 | `reports/enterprise-v8-preparation-report.json` | 新 seed 题集与 gold 哈希、规则基线、模型盲区、费用上界；尚未调用模型 |

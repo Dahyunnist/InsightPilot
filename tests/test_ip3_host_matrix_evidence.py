@@ -96,6 +96,16 @@ class IP3HostMatrixEvidenceTests(unittest.TestCase):
         self.assertTrue(any("artifact未在本工作树独立复核" in item for item in report["limitations"]))
         self.assertIsNone(WINDOWS_ABSOLUTE_PATH.search(content))
         self.assertIsNone(UUID.search(content))
+        stage = (ROOT / "docs/learning/stage-IP3.md").read_text(encoding="utf-8")
+        final_acceptance = (ROOT / "docs/final-acceptance.md").read_text(encoding="utf-8")
+        for document in (stage, final_acceptance):
+            self.assertIn("ip3-reliability-matrix-2026-12-02-r6-user-host.json", document)
+        self.assertIn("489d5f676c13f9f53f7182db0e1e68ae8fc1e711", stage)
+        self.assertIn("不能声称更晚 HEAD 已重跑", stage)
+        self.assertIn("不验证 S7 50k 数据路径", stage)
+        self.assertIn("489d5f676c13f9f53f7182db0e1e68ae8fc1e711", final_acceptance)
+        self.assertIn("原始 artifact 未在工作树独立复核", final_acceptance)
+        self.assertIn("不外推更晚 HEAD 或生产负载", final_acceptance)
 
 
 if __name__ == "__main__":

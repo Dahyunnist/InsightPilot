@@ -269,3 +269,9 @@ IP-3 定向组：`48 passed`、7 个 subtests。全量 `tests/` 受禁止读取 
 根会话在 `7b35444` 上再次运行完整矩阵，状态 passed，模型/API 外呼均为 0。并发 1/5/20 成功数为 1/1、5/5、8/20；429 数为 0/0/12，503 均为 0；P95 为 199.494/199.769/222.405 ms。取消请求先返回 202，之后观察到持久终态 409 `cancelled`；PostgreSQL 故障/恢复为 502/200；重启后状态 `interrupted`。三组专用 Compose 容器和网络均为 0，卷保留。
 
 脱敏报告 `reports/ip3-reliability-matrix-2026-12-02-r5.json` 绑定 `7b35444`，删除全部 run ID 和本机路径，只保留汇总状态、计数、延迟、源码 SHA 与样本限制。完整宿主产物保留在用户临时目录，不纳入仓库。该单次合成运行不代表持续吞吐、模型质量或生产 SLA。
+
+## 2026-12-02 用户宿主 HTTP 矩阵回报
+
+用户回传的汇总 `reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json` 标记为 `passed_as_reported_by_user_host`，来源 `user_host_output`，绑定旧源码 SHA `489d5f676c13f9f53f7182db0e1e68ae8fc1e711`。HTTP 并发 1/5/20 分别成功 1/1、5/5、8/20；20 并发另有 12 个预期限流 429、0 个 503，20/20 请求 ID 匹配。幂等、取消 replay 终态、PostgreSQL outage/recovery、进程重启检查均报告通过。3 个专用项目清理后容器/网络均为 0，卷保留；模型与外部 API 调用均为 0。
+
+这是用户终端摘要，原始 artifact 未在本工作树独立复核；不能声称更晚 HEAD 已重跑。它补充 IP-3 API HTTP 宿主证据，不验证 S7 50k 数据路径、生产 SLA 或持续负载。20 并发 P95 不在此摘要中，不补猜延迟值。
