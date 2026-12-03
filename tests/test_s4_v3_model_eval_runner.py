@@ -27,6 +27,55 @@ class _FakeResponse:
 
 
 class S4V3ModelEvalRunnerTests(unittest.TestCase):
+    def test_targeted_four_case_single_round_reserve_is_bounded(self):
+        calls, reserve = runner.reserve_for_scope(4, 1)
+        self.assertEqual(calls, 8)
+        self.assertAlmostEqual(reserve, 0.018816)
+
+    def test_targeted_reserve_rejects_invalid_scope(self):
+        with self.assertRaises(ValueError):
+            runner.reserve_for_scope(0, 1)
+        with self.assertRaises(ValueError):
+            runner.reserve_for_scope(4, runner.MAX_ROUNDS + 1)
+
+    def test_targeted_case_subset_uses_full_frozen_gold_contract(self):
+        _, manifest, cases, _, _, labels_path = runner._load_freeze()
+        labels = json.loads(labels_path.read_text(encoding="utf-8"))
+        selected = {case["case_id"] for case in cases if labels[case["case_id"]] == "numeric"}
+        selected = set(sorted(selected)[:2])
+        calls = {"count": 0}
+
+        class FakeCore:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def analyze(self, _question):
+                calls["count"] += 1
+                return {"status": "clarify"}
+
+        class FakePlanner:
+            def begin_case(self):
+                pass
+
+        fresh = datetime.now(timezone.utc).isoformat()
+        settings = Settings(api_key="unused", base_url="http://127.0.0.1/v1", model="synthetic",
+                            timeout_seconds=1, max_completion_tokens=960,
+                            database_path=runner.ROOT / ".tmp/s4-v3-30/enterprise-50k-250k.sqlite")
+        with tempfile.TemporaryDirectory() as td, patch.object(runner, "InsightPilot", FakeCore):
+            out = Path(td) / "aggregate.json"
+            report = runner.evaluate(
+                runner.ROOT, settings, {"sufficient": True, "available_usd": 1.0}, out,
+                {"remaining_usd": 1.0, "checked_at_utc": fresh},
+                authorization_id="synthetic-subset-test", checkpoint_path=Path(td) / "checkpoint.json",
+                planner_factory=lambda *_args: FakePlanner(), selected_case_ids=selected, rounds=1,
+            )
+        self.assertEqual(report["status"], "completed")
+        self.assertIsNone(report["failure_class"])
+        self.assertEqual(report["selected_case_count"], 2)
+        self.assertEqual(report["scored_per_round"], [2])
+        self.assertEqual(report["actual_requests"], 0)
+        self.assertEqual(calls["count"], 2)
+
     def test_provider_balance_accepts_cny_at_conservative_rate(self):
         result = runner._assess_provider_balance({"is_available": True,
             "balance_infos": [{"currency": "CNY", "total_balance": "48.27"}]}, 0.3528)
