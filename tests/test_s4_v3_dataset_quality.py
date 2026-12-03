@@ -12,6 +12,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class S4V3SyntheticDatasetQualityTests(unittest.TestCase):
+    def test_readme_links_synthetic_scope_and_distinguishes_budget_observation_from_interception(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        manifest = json.loads((ROOT / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["order_count"], 50_000)
+        self.assertEqual(manifest["case_count"], 30)
+        self.assertEqual(manifest["counts"], {"numeric": 15, "ambiguity": 8, "refusal": 7})
+        for contract in ("不接受自由 Text-to-SQL", "2 秒超时", "250,000 条 SQLite 虚拟机指令预算",
+                         "零拦截表示五轮样本未超限", "超时和 VM 超限拒绝另由", "合成基准"):
+            with self.subTest(contract=contract):
+                self.assertIn(contract, readme)
+        self.assertIn("tests/test_query_engine_contract.py", readme)
+
     def test_fixed_50k_seed_reproduces_fingerprint_hash_and_quality(self):
         frozen = json.loads((ROOT / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="s4-v3-seed-check-") as directory:
