@@ -7,12 +7,14 @@ import re
 import time
 import urllib.error
 import urllib.request
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from calendar import monthrange
 from datetime import date
 
 from .config import Settings
-from .metrics import METRICS, REGION_VALUES, retrieve_metrics
+from .metrics import metrics_from_semantic_model, retrieve_metrics
+from .semantic_model import load_semantic_model, validate_semantic_model
 
 _MAX_CALLS_PER_ANALYSIS = 2
 _MAX_PROMPT_CHARS_PER_CALL = 12_000
@@ -42,15 +44,24 @@ class NeedsClarification(ValueError):
 
 class OpenAICompatiblePlanner:
     def __init__(self, settings: Settings, *, use_metric_retrieval: bool = True,
-                 max_prompt_bytes_per_call: int | None = None):
+                 max_prompt_bytes_per_call: int | None = None,
+                 semantic_model: dict | None = None):
         self.settings = settings
         self.use_metric_retrieval = use_metric_retrieval
         self.max_prompt_bytes_per_call = max_prompt_bytes_per_call
+        self.configure_semantic_model(load_semantic_model() if semantic_model is None else semantic_model)
         self.last_call_usage: dict | None = None
         self.last_call_latency_ms: float | None = None
         self.last_call_count = 0
         self.last_calls: list[dict] = []
         self.last_response_model: str | None = None
+
+    def configure_semantic_model(self, semantic_model: dict) -> None:
+        self.semantic_model = validate_semantic_model(deepcopy(semantic_model))
+        self.metric_catalog = metrics_from_semantic_model(self.semantic_model)
+        region = self.semantic_model["dimensions"].get("region", {})
+        self.region_values = tuple(region.get("values", ()))
+        self.region_aliases = dict(region.get("aliases", {}))
 
     def _complete(self, question: str, candidates: list[str], allowed_metric_ids: list[str]) -> dict:
         if self.last_call_count >= _MAX_CALLS_PER_ANALYSIS:
@@ -58,7 +69,7 @@ class OpenAICompatiblePlanner:
         self.last_call_count += 1
         self.last_response_model = None
         self.last_call_created_at = None
-        metric_context = [asdict(METRICS[item]) for item in candidates]
+        metric_context = [asdict(self.metric_catalog[item]) for item in candidates]
         system = (
             "Extract exactly one analytics query plan as JSON. Never produce SQL. "
             "Choose metric_id only from allowed_metric_ids. Dates must be YYYY-MM-DD. "
@@ -133,6 +144,8 @@ class OpenAICompatiblePlanner:
             })
 
     def plan(self, question: str) -> QueryPlan:
+        if not hasattr(self, "semantic_model"):
+            self.configure_semantic_model(load_semantic_model())
         self.last_call_count = 0
         self.last_calls = []
         self.last_response_model = None
@@ -158,7 +171,8 @@ class OpenAICompatiblePlanner:
                                     ("各地区", "按地区", "地区维度", "分地区", "每个地区"))
         if explicit_region_group and "渠道" in q:
             raise NeedsClarification("当前一次只支持一个分组维度；请先选地区或渠道。")
-        if sum(region in q for region in ("华东", "华南", "华北", "西南")) > 1:
+        requested_regions = self._requested_regions(q)
+        if len(requested_regions) > 1:
             raise NeedsClarification("当前一次只支持一个地区筛选；请分开查询。")
         if re.search(r"上周|本周|昨天|今天|最近\s*\d+\s*天", q):
             raise NeedsClarification("请提供明确的起止日期；S1 不猜测相对时间的业务时区。",
@@ -217,7 +231,8 @@ class OpenAICompatiblePlanner:
                for period_start, period_end in source_periods):
             raise NeedsClarification("结束日期必须晚于开始日期。")
         use_metric_retrieval = getattr(self, "use_metric_retrieval", True)
-        candidates = retrieve_metrics(q) if use_metric_retrieval else []
+        candidates = retrieve_metrics(q, semantic_model=self.semantic_model) if use_metric_retrieval else []
+        candidates = [metric for metric in candidates if metric.metric_id in self.metric_catalog]
         if any(metric.metric_id == "inventory_turnover" for metric in candidates):
             if (len(candidates) > 1 or any(term in q for term in
                                            ("退款率", "退款订单", "批准退款", "退款金额", "营销", "投资回报率", "广告回报率"))):
@@ -226,10 +241,10 @@ class OpenAICompatiblePlanner:
                 raise NeedsClarification("库存周转率暂不支持多个期间对比；请只提供一个本地日期区间。")
             unsupported_inventory_slices = ("地区", "渠道", "供应商", "仓库")
             if (any(term in q for term in unsupported_inventory_slices)
-                    or any(region in q for region in REGION_VALUES)):
+                    or bool(requested_regions)):
                 raise NeedsClarification("库存周转率目前只支持整体或按商品类别分组，不支持所选切片。")
         if candidates and candidates[0].metric_id == "marketing_net_roi" and any(
-            region in q for region in REGION_VALUES
+            requested_regions
         ):
             raise NeedsClarification("营销费用目前没有地区分摊；请先移除地区筛选。",
                                      reason="unsupported_region_dimension")
@@ -257,7 +272,7 @@ class OpenAICompatiblePlanner:
         if candidates:
             candidates = eligible_candidates
         candidate_ids = [metric.metric_id for metric in candidates]
-        allowed_metric_ids = candidate_ids if use_metric_retrieval else list(METRICS)
+        allowed_metric_ids = candidate_ids if use_metric_retrieval else list(self.metric_catalog)
         try:
             result = self._complete(q, candidate_ids, allowed_metric_ids)
         except PlanError as exc:
@@ -269,18 +284,22 @@ class OpenAICompatiblePlanner:
         metric_id = result.get("metric_id")
         if metric_id not in allowed_metric_ids:
             raise PlanError("LLM selected a metric outside the retrieved candidates")
-        if any(period[0] < METRICS[metric_id].effective_from for period in source_periods):
-            raise NeedsClarification(f"指标定义自 {METRICS[metric_id].effective_from} 起生效；请提供该日期之后的时间窗。")
+        if (len(source_periods) > 1 and
+                isinstance(self.semantic_model.get("query_templates", {}).get(metric_id), dict)):
+            raise NeedsClarification("当前声明式指标暂不支持多期间对比；请改为一个日期区间。",
+                                     reason="unsupported_period_comparison")
+        metric = self.metric_catalog[metric_id]
+        if any(period[0] < metric.effective_from for period in source_periods):
+            raise NeedsClarification(f"指标定义自 {metric.effective_from} 起生效；请提供该日期之后的时间窗。")
         start, end = (date.fromisoformat(value) for value in source_periods[0])
         dimension = result.get("dimension")
         if dimension not in (None, "category", "channel", "region", "month_utc", "refund_day_utc", "refund_status", "campaign", "inventory_category"):
             raise PlanError("LLM selected a dimension outside the allowed set")
-        if dimension is not None and dimension not in METRICS[metric_id].valid_dimensions:
+        if dimension is not None and dimension not in metric.valid_dimensions:
             raise PlanError("LLM selected a dimension outside the metric's semantic contract")
         region = result.get("region")
         if region is not None and (not isinstance(region, str) or len(region) > 30):
             raise PlanError("LLM returned an invalid region filter")
-        requested_regions = [value for value in REGION_VALUES if value in q]
         if requested_regions:
             region = requested_regions[0]
             explicit_region_group = any(term in q for term in ("按地区", "各地区", "地区维度", "分地区", "每个地区"))
@@ -289,4 +308,14 @@ class OpenAICompatiblePlanner:
         elif region is not None:
             raise PlanError("LLM selected a region not stated by the user")
         return QueryPlan(metric_id, start.isoformat(), end.isoformat(), region, dimension, source_periods,
-                         METRICS[metric_id].definition_version)
+                         metric.definition_version)
+
+    def _requested_regions(self, question: str) -> list[str]:
+        matches = [(alias, target) for alias, target in self.region_aliases.items() if alias in question]
+        matches.extend((value, value) for value in self.region_values if value in question)
+        # Prefer the longest written alias and preserve distinct canonical regions.
+        regions = []
+        for _, target in sorted(matches, key=lambda item: len(item[0]), reverse=True):
+            if target not in regions:
+                regions.append(target)
+        return regions

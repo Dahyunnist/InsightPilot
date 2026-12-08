@@ -21,7 +21,8 @@ class IP4V13PostgresParityRunnerTests(unittest.TestCase):
         self.assertIn("bundle.source_v13.manifest_sha256", self.script)
         self.assertIn("bundle.source_v13.blind_sha256", self.script)
         self.assertIn("bundle.source_v13.gold_sha256", self.script)
-        self.assertIn("$bundle.data.sqlite_sha256 -ne $dbHash", self.script)
+        self.assertIn("scripts/verify_ip4_database.py", self.script)
+        self.assertIn("$databaseEvidence.status -ne 'passed'", self.script)
         self.assertIn("$source.case_count -ne 22", self.script)
 
     def test_compose_is_random_loopback_tmpfs_and_cleanup_is_project_scoped(self):

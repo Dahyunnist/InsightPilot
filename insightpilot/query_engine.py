@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from decimal import Decimal
 from pathlib import Path
 from threading import Lock
@@ -16,6 +17,7 @@ from .runner import (
     execute_readonly,
     read_data_identity as read_sqlite_data_identity,
 )
+from .semantic_model import validate_postgres_schema, validate_sqlite_database
 from .sql import CompiledQuery
 from .sql_policy import MAX_ROWS, SQLPolicyError, validate_sql
 
@@ -48,6 +50,10 @@ class SQLiteQueryEngine:
 
     def __init__(self, database_path: Path):
         self.database_path = database_path
+        try:
+            validate_sqlite_database(database_path)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise QueryExecutionError("SQLite schema does not match semantic model.") from exc
         self.last_vm_instructions = 0
 
     def execute_readonly(self, query: CompiledQuery, *, tenant_id: str | None = None,
@@ -94,6 +100,8 @@ class PostgresQueryEngine:
         self._owns_pool = pool is None
         self._dsn = dsn
         self._pool_lock = Lock()
+        self._schema_validation_lock = Lock()
+        self._validated_schema_pool = None
 
     def _connection_pool(self):
         with self._pool_lock:
@@ -130,11 +138,32 @@ class PostgresQueryEngine:
             if self._pool is not pool:
                 return
             self._pool = None
+            self._validated_schema_pool = None
         try:
             pool.close(timeout=0)
         except Exception:
             # Preserve the database failure; the next request will create a fresh pool.
             pass
+
+    def _validate_schema_once(self, connection: Any, pool: Any) -> None:
+        with self._schema_validation_lock:
+            if self._validated_schema_pool is pool:
+                return
+            try:
+                validate_postgres_schema(connection)
+            except (ValueError, OSError) as exc:
+                raise QueryExecutionError("PostgreSQL schema does not match semantic model.",
+                                          failure_code="schema_error") from exc
+            self._validated_schema_pool = pool
+
+    def validate_schema_at_startup(self) -> None:
+        """Fail API startup when PostgreSQL does not match the semantic contract."""
+        pool = self._connection_pool()
+        with pool.connection() as connection:
+            with connection.transaction():
+                connection.execute("SET TRANSACTION READ ONLY")
+                connection.execute("SET LOCAL ROLE insightpilot_reader")
+                self._validate_schema_once(connection, pool)
 
     def execute_readonly(self, query: CompiledQuery, *, tenant_id: str | None = None,
                          cancel_event: Any | None = None) -> tuple[list[dict[str, Any]], str]:
@@ -169,6 +198,7 @@ class PostgresQueryEngine:
                         "SELECT set_config('app.tenant_id', %s, true)",
                         (effective_tenant,),
                     )
+                    self._validate_schema_once(connection, pool)
                     cursor = connection.execute(postgres_sql, query.params)
                     rows = cursor.fetchmany(self.max_rows + 1)
                     if len(rows) > self.max_rows:
@@ -215,6 +245,7 @@ class PostgresQueryEngine:
                         (f"{self.statement_timeout_ms}ms",),
                     )
                     connection.execute("SELECT set_config('app.tenant_id', %s, true)", (effective_tenant,))
+                    self._validate_schema_once(connection, pool)
                     cursor = connection.execute(
                         "SELECT key, value FROM data_meta WHERE key IN ('data_version','data_fingerprint')")
                     metadata = dict(cursor.fetchall())

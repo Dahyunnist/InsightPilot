@@ -223,11 +223,16 @@ class IP3TracingTests(unittest.TestCase):
                 result = core.analyze(question)
             records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
             self.assertEqual([record["event"] for record in records],
-                             ["analysis.started", "analysis.completed"])
+                             ["analysis.started", "analysis.completed", "analysis.audit"])
             self.assertEqual(records[0]["run_id"], result["run_id"])
             serialized = path.read_text(encoding="utf-8")
             for sensitive in (question, "华东", "SELECT", "tenant-sensitive-marker"):
                 self.assertNotIn(sensitive, serialized)
+            self.assertEqual(records[-1]["cache_hit"], result["cache_hit"])
+            self.assertEqual(records[-1]["row_count"], len(result["rows"]))
+            self.assertNotIn("question", records[-1])
+            self.assertNotIn("sql", records[-1])
+            self.assertNotIn("rows", records[-1])
 
     def test_database_failure_records_classification_without_sensitive_data(self):
         with tempfile.TemporaryDirectory() as temp:

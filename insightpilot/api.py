@@ -71,6 +71,13 @@ def create_app(core: InsightPilot, *, run_store: RunStore | None = None, api_tok
     analysis_tracer = (tracer if tracer is not None else core.tracer
                        if hasattr(core, "tracer") else get_tracer("insightpilot.api"))
 
+    @app.on_event("startup")
+    def validate_postgres_schema_before_serving() -> None:
+        query_engine = getattr(core, "query_engine", None)
+        validate_schema = getattr(query_engine, "validate_schema_at_startup", None)
+        if callable(validate_schema):
+            validate_schema()
+
     def require_scope(authorization: str | None, scope: str | set[str], *, any_scope: bool = False) -> str | None:
         required = {scope} if isinstance(scope, str) else scope
         scheme, _, credential = (authorization or "").partition(" ")
@@ -156,7 +163,8 @@ def create_app(core: InsightPilot, *, run_store: RunStore | None = None, api_tok
     @app.post("/analysis")
     def analysis(request: AnalysisRequest, authorization: str | None = Header(default=None),
                  idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> JSONResponse:
-        principal_id = require_scope(authorization, required_access_scopes(request.question))
+        principal_id = require_scope(
+            authorization, required_access_scopes(request.question, semantic_model=core.semantic_model))
         if idempotency_key is not None and not re.fullmatch(r"[A-Za-z0-9._:/-]{1,128}", idempotency_key):
             run_id = str(uuid.uuid4())
             return JSONResponse(status_code=422,
@@ -226,12 +234,14 @@ def create_app(core: InsightPilot, *, run_store: RunStore | None = None, api_tok
             try:
                 if analysis_tracer is None:
                     result = core.analyze(request.question, run_id=run_id, cancel_event=cancel_event,
-                                          authorized_region=authorized_region, tenant_id=principal_id)
+                                          authorized_region=authorized_region, tenant_id=principal_id,
+                                          permission_scope=tuple(sorted(scopes)))
                 else:
                     with start_span(analysis_tracer, "insightpilot.api.analysis") as span:
                         set_span_attribute(span, "insightpilot.run.id", run_id)
                         result = core.analyze(request.question, run_id=run_id, cancel_event=cancel_event,
-                                              authorized_region=authorized_region, tenant_id=principal_id)
+                                              authorized_region=authorized_region, tenant_id=principal_id,
+                                              permission_scope=tuple(sorted(scopes)))
                         finish_analysis_span(span, result)
             except Exception:
                 result = {"run_id": run_id, "status": "failed", "stage": "internal",
@@ -323,4 +333,23 @@ def build_default_app() -> FastAPI:
                       trace_shutdown=trace_shutdown)
 
 
-app = build_default_app()
+class LazyDefaultApp:
+    """Build the configured ASGI app on first ASGI call, not module import."""
+
+    def __init__(self) -> None:
+        self._application = None
+        self._build_lock = Lock()
+
+    def _get_application(self):
+        if self._application is None:
+            with self._build_lock:
+                if self._application is None:
+                    self._application = build_default_app()
+        return self._application
+
+    async def __call__(self, scope, receive, send) -> None:
+        application = self._get_application()
+        await application(scope, receive, send)
+
+
+app = LazyDefaultApp()

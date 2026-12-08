@@ -51,6 +51,10 @@ class MetricVersionTests(unittest.TestCase):
             def __init__(self):
                 self.use_metric_retrieval = True
                 self.candidates_seen = []
+                self.semantic_model = {}
+                self.metric_catalog = {newer.metric_id: newer, older.metric_id: older}
+                self.region_values = ()
+                self.region_aliases = {}
 
             def _complete(self, _question, candidates, _allowed):
                 self.candidates_seen = list(candidates)
@@ -66,6 +70,15 @@ class MetricVersionTests(unittest.TestCase):
         self.assertEqual(planner.candidates_seen, [older.metric_id])
         self.assertEqual(plan.metric_id, older.metric_id)
 
+    def test_metric_candidate_outside_semantic_catalog_fails_closed(self):
+        unknown = Metric("synthetic_unknown", "未知口径", "分子 / 分母", "UTC", "approved",
+                         effective_from="2026-01-01")
+        planner = self.CountingPlanner()
+        with patch("insightpilot.planner.retrieve_metrics", return_value=[unknown]):
+            with self.assertRaises(NeedsClarification):
+                planner.plan("2026-05-01 至 2026-05-01 合成指标")
+        self.assertEqual(planner.calls, 0)
+
     def test_reversed_dates_clarify_before_model(self):
         planner = self.CountingPlanner()
 
@@ -79,6 +92,21 @@ class MetricVersionTests(unittest.TestCase):
         with self.assertRaises(NeedsClarification):
             planner.plan("2026-10-01 至 2026-10-01 退款率")
         self.assertEqual(planner.calls, 0)
+
+    def test_declarative_metric_comparison_clarifies_instead_of_returning_first_period(self):
+        class DeclarativeComparisonPlanner(self.CountingPlanner):
+            def _complete(self, _question, _candidates, _allowed):
+                self.calls += 1
+                return {"clarify": False, "metric_id": "refund_amount_by_status",
+                        "start_date": "2026-10-01", "end_date_exclusive": "2026-10-08",
+                        "comparison_periods": [["2026-10-01", "2026-10-08"],
+                                                ["2026-11-01", "2026-11-08"]],
+                        "region": None, "dimension": "refund_status"}
+
+        planner = DeclarativeComparisonPlanner()
+        with self.assertRaises(NeedsClarification) as raised:
+            planner.plan("2026-10-01 至 2026-10-07 和 2026-11-01 至 2026-11-07 比较退款状态金额")
+        self.assertEqual(raised.exception.reason, "unsupported_period_comparison")
 
     def test_current_and_legacy_default_version_selection(self):
         current = METRICS["approved_refund_amount_rate"]

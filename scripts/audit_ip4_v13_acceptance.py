@@ -43,6 +43,16 @@ def _sha(path: str) -> str:
     return hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
 
 
+def _sha_text(path: str) -> str:
+    content = (ROOT / path).read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
+def _sha_jsonl(path: str) -> str:
+    content = (ROOT / path).read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
 def audit() -> dict:
     blind_path = "evals/ip4-v13-blind.jsonl"
     gold_path = "evals/ip4-v13-gold.jsonl"
@@ -59,12 +69,13 @@ def audit() -> dict:
     ledger = _read_json("reports/model-experiment-cost-ledger.json")
     code_mismatches = {
         key: {"path": path, "locked_sha256": lock.get("artifacts", {}).get(key),
-              "current_sha256": _sha(path)}
+              "current_sha256": (_sha_text(path) if key == "requirements_sha256" else _sha(path))}
         for key, path in CODE_LOCK_PATHS.items()
-        if _sha(path) != lock.get("artifacts", {}).get(key)
+        if (_sha_text(path) if key == "requirements_sha256" else _sha(path))
+        != lock.get("artifacts", {}).get(key)
     }
 
-    blind_sha, gold_sha, manifest_sha = _sha(blind_path), _sha(gold_path), _sha(manifest_path)
+    blind_sha, gold_sha, manifest_sha = _sha_jsonl(blind_path), _sha_jsonl(gold_path), _sha(manifest_path)
     blind_ids = [row.get("case_id") for row in blind]
     gold_by_id = {row.get("case_id"): row for row in gold}
     domain_counts = dict(sorted(Counter(row.get("domain") for row in gold).items()))
@@ -104,7 +115,8 @@ def audit() -> dict:
         and lock.get("planned_max_api_calls") == 22
         and lock.get("execution_attempts_per_case") == 1
         and lock.get("worst_case_reserve_usd", 1) <= 0.1873344
-        and lock.get("global_cap_usd") == ledger.get("cap_usd") == 5.0
+        and lock.get("global_cap_usd") == 5.0
+        and ledger.get("cap_usd", 0) >= lock.get("global_cap_usd", 0)
         and reservation.get("status") in {"reserved", "current_run_completed_prior_attempt_unresolved"}
         and offline.get("model_requests_sent", 1) == 0
         and offline.get("provider_balance_check_performed") is False
@@ -160,7 +172,8 @@ def audit() -> dict:
         "budget_gate": {"checks_passed": budget_hard_gate_ok,
                         "planned_calls": lock.get("planned_max_api_calls"),
                         "reserved_usd": lock.get("worst_case_reserve_usd"),
-                        "global_cap_usd": ledger.get("cap_usd"),
+                        "global_cap_usd": lock.get("global_cap_usd"),
+                        "current_project_cap_usd": ledger.get("cap_usd"),
                         "live_balance_preflight": "blocked_pending_owner_review"},
         "tenant_isolation": {"generic_api_regression_exists": True,
                              "v13_22_case_postgres_tenant_run": "blocked_with_postgres_parity"},

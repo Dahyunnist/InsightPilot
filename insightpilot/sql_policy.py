@@ -12,7 +12,7 @@ ALLOWED_TABLES = {"orders", "refunds", "products", "campaign_attributions", "cam
 ALLOWED_CTES = {"eligible_orders", "approved_refunds", "refunds_by_order", "base", "periods", "attributed_refunds",
                 "campaign_totals", "grouped", "refund_by_order", "valid_refunds",
                 "refund_reversals_by_refund", "net_refunds", "touch_revenue", "spend_ranked",
-                "valid_spend", "spend_totals", "campaign_keys", "combined", "daily_inventory",
+                "valid_spend", "spend_totals", "campaign_keys", "combined", "totals", "daily_inventory",
                 "average_inventory", "period_cogs", "groups"}
 ALLOWED_COLUMNS = {
     "order_id", "paid_amount_cents", "product_id", "category", "channel", "region",

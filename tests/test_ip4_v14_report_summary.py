@@ -8,7 +8,8 @@ def test_versioned_postgres_report_contains_only_redacted_synthetic_summary():
     report_path = root / "reports/ip4-v14-postgres-parity-summary-2026-11-15.json"
     raw = report_path.read_bytes()
     report = json.loads(raw)
-    assert hashlib.sha256(raw).hexdigest() == "6b990eec41698c0ca4d2c9ef55cfd38bda85ca6701d4031eb19b186fdb3b5492"
+    normalized = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    assert hashlib.sha256(normalized).hexdigest() == "6b990eec41698c0ca4d2c9ef55cfd38bda85ca6701d4031eb19b186fdb3b5492"
     assert report["synthetic_only"] is True
     assert report["redacted_summary"] is True
     assert report["evaluation"]["model_calls"] == 0

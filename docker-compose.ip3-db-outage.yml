@@ -22,6 +22,7 @@ services:
       - "127.0.0.1:${IP3_DB_OUTAGE_API_PORT:-58082}:8080"
     volumes:
       - ./insightpilot:/workspace/insightpilot:ro
+      - ./config:/workspace/config:ro
       - ${IP3_RELIABILITY_FIXTURE_PATH:?set a unique empty synthetic fixture path}:/workspace/data/fixture.sqlite:ro
       - ./scripts/ip3_postgres_probe_app.py:/workspace/scripts/ip3_postgres_probe_app.py:ro
       - ./scripts/prepare_ip4_postgres.py:/workspace/scripts/prepare_ip4_postgres.py:ro

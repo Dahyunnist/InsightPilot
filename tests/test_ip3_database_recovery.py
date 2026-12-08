@@ -330,7 +330,8 @@ class IP3DatabaseRecoveryTests(unittest.TestCase):
                 recovered_body = response_json(recovered)
                 self.assertEqual(recovered.status_code, 200)
                 self.assertEqual(recovered_body["status"], "answered")
-                self.assertEqual(planner.calls, 2)
+                self.assertTrue(recovered_body["cache_hit"])
+                self.assertEqual(planner.calls, 1)
                 self.assertEqual(engine.calls, 2)
             finally:
                 app.state.analysis_executor.shutdown(wait=True)

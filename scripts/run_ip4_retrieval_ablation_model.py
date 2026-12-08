@@ -24,9 +24,9 @@ from insightpilot.config import Settings, load_settings
 from insightpilot.enterprise_evaluate import BudgetedPlanner, EvaluationBudget, _compare
 from insightpilot.metrics import METRICS, retrieve_metrics
 from insightpilot.query_engine import SQLiteQueryEngine
-from insightpilot.runner import read_data_identity
 from data.build_ip4_v13_holdout import MARKETING_SEED, ORDER_COUNT, RETAIL_SEED
 from data.multidomain_seed import create_multidomain_database
+from scripts.run_ip4_offline_audit import _build_or_check_database
 
 
 BUNDLE = ROOT / "benchmarks/ip4-offline-prep-v1"
@@ -67,11 +67,10 @@ def load_bundle(database: Path) -> tuple[dict, list[dict], dict[str, dict], list
         domains.append((domain, blind_path, gold_path))
     if len(cases) != manifest["case_count"] or len(gold) != len(cases):
         raise SystemExit("Frozen IP4 case count mismatch; no model request sent.")
-    version, fingerprint = read_data_identity(database)
-    if version != manifest["data"]["data_version"] or fingerprint != manifest["data"]["data_fingerprint"]:
-        raise SystemExit("Frozen IP4 database identity mismatch; no model request sent.")
-    if sha(database) != manifest["data"]["sqlite_sha256"]:
-        raise SystemExit("Frozen IP4 database hash mismatch; no model request sent.")
+    try:
+        _build_or_check_database(database, manifest)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Frozen IP4 database verification failed; no model request sent: {exc}") from exc
     return manifest, cases, gold, domains
 
 

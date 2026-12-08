@@ -14,10 +14,11 @@ FIXTURE_ROWS = {
                 "paid", 1000)],
     "refunds": [("ip3-refund-1", "ip3-order-1", "2026-10-07T10:00:00Z",
                  "2026-10-08T10:00:00Z", 100, "approved")],
+    "campaigns": [],
     "data_meta": [("data_version", DATA_VERSION), ("snapshot_at", "2026-10-12T00:00:00Z")],
 }
 DATA_FINGERPRINT = hashlib.sha256(json.dumps(
-    {"fixture_version": "insightpilot-ip3-reliability-v3", "data_version": DATA_VERSION,
+    {"fixture_version": "insightpilot-ip3-reliability-v4", "data_version": DATA_VERSION,
      "fixture_rows": FIXTURE_ROWS},
     ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
@@ -43,6 +44,7 @@ def create_fixture(path: Path) -> Path:
                 recorded_at TEXT NOT NULL, amount_cents INTEGER NOT NULL
             );
             CREATE TABLE products (product_id TEXT NOT NULL, category TEXT NOT NULL);
+            CREATE TABLE campaigns (campaign_id TEXT PRIMARY KEY, campaign_name TEXT NOT NULL);
             CREATE TABLE campaign_attributions (
                 order_id TEXT NOT NULL, campaign_id TEXT NOT NULL, weight REAL NOT NULL
             );

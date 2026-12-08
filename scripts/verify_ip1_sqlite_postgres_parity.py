@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing
+from decimal import Decimal
+import hashlib
 import json
 import os
 import re
@@ -50,6 +52,24 @@ COGS = {
         ("b-null", "nulls", "2026-11-01T12:00:00Z", 0),
     ],
 }
+ORDERS = {
+    "tenant-a": [
+        ("a-order-1", "p1", "华东", "web", "2026-11-01T10:00:00Z", "paid", 5000),
+        ("a-order-2", "p1", "华东", "web", "2026-11-02T10:00:00Z", "paid", 6000),
+        ("a-order-3", "p1", "华东", "web", "2026-11-02T11:00:00Z", "cancelled", 7000),
+    ],
+    "tenant-b": [("b-order-1", "p1", "华南", "app", "2026-11-01T10:00:00Z", "paid", 9000)],
+}
+REFUNDS = {
+    "tenant-a": [
+        ("a-refund-1", "a-order-1", "2026-11-01T12:00:00Z", 3000, "approved"),
+        ("a-refund-2", "a-order-1", "2026-11-02T12:00:00Z", 1000, "rejected"),
+        ("a-refund-3", "a-order-3", "2026-11-02T12:00:00Z", 7000, "approved"),
+    ],
+    "tenant-b": [
+        ("b-refund-1", "b-order-1", "2026-11-01T12:00:00Z", 9000, "approved"),
+    ],
+}
 
 
 def strict_rows_equal(left: list[dict], right: list[dict]) -> bool:
@@ -76,6 +96,23 @@ def create_sqlite_fixture(path: Path, tenant: str) -> None:
     with closing(sqlite3.connect(path)) as connection:
         connection.executescript("""
             CREATE TABLE data_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE orders (
+                order_id TEXT PRIMARY KEY,
+                product_id TEXT,
+                region TEXT,
+                channel TEXT,
+                ordered_at TEXT,
+                status TEXT,
+                paid_amount_cents INTEGER
+            );
+            CREATE TABLE refunds (
+                refund_id TEXT PRIMARY KEY,
+                order_id TEXT,
+                refunded_at TEXT,
+                amount_cents INTEGER,
+                status TEXT
+            );
+            CREATE TABLE products (product_id TEXT PRIMARY KEY, category TEXT);
             CREATE TABLE inventory_daily_snapshots (
                 snapshot_id TEXT PRIMARY KEY,
                 category TEXT NOT NULL,
@@ -91,11 +128,13 @@ def create_sqlite_fixture(path: Path, tenant: str) -> None:
             );
         """)
         connection.execute(
-            "INSERT INTO data_meta (key, value) VALUES ('data_version', 'ip1-parity-synthetic-v1')")
+            "INSERT INTO data_meta (key, value) VALUES ('data_version', 'insightpilot-inventory-v1')")
         connection.executemany(
             "INSERT INTO inventory_daily_snapshots VALUES (?, ?, ?, ?, ?)", SNAPSHOTS[tenant])
         connection.executemany(
             "INSERT INTO inventory_cogs_events VALUES (?, ?, ?, ?)", COGS[tenant])
+        connection.executemany("INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?, ?)", ORDERS[tenant])
+        connection.executemany("INSERT INTO refunds VALUES (?, ?, ?, ?, ?)", REFUNDS[tenant])
         connection.commit()
 
 
@@ -148,7 +187,24 @@ def prepare_postgres(admin_dsn: str, app_role: str, app_password: str) -> dict:
                 PRIMARY KEY (tenant_id, event_id)
             )
         """)
-        for table in ("inventory_daily_snapshots", "inventory_cogs_events"):
+        connection.execute("CREATE TABLE public.data_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        connection.execute("INSERT INTO public.data_meta (key, value) VALUES ('data_version', 'insightpilot-inventory-v1')")
+        connection.execute("""
+            CREATE TABLE public.orders (
+                order_id TEXT NOT NULL, product_id TEXT, region TEXT, channel TEXT,
+                ordered_at TEXT, status TEXT NOT NULL, paid_amount_cents BIGINT,
+                tenant_id TEXT NOT NULL, PRIMARY KEY (tenant_id, order_id)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE public.refunds (
+                refund_id TEXT NOT NULL, order_id TEXT NOT NULL, refunded_at TEXT NOT NULL,
+                amount_cents BIGINT NOT NULL, status TEXT NOT NULL, tenant_id TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, refund_id)
+            )
+        """)
+        connection.execute("CREATE TABLE public.products (product_id TEXT NOT NULL, category TEXT, tenant_id TEXT NOT NULL, PRIMARY KEY (tenant_id, product_id))")
+        for table in ("inventory_daily_snapshots", "inventory_cogs_events", "orders", "refunds", "products"):
             connection.execute(sql.SQL("ALTER TABLE public.{} ENABLE ROW LEVEL SECURITY").format(
                 sql.Identifier(table)))
             connection.execute(sql.SQL("ALTER TABLE public.{} FORCE ROW LEVEL SECURITY").format(
@@ -165,6 +221,11 @@ def prepare_postgres(admin_dsn: str, app_role: str, app_password: str) -> dict:
             GRANT SELECT (tenant_id, event_id, category, sold_at, cogs_cents)
             ON public.inventory_cogs_events TO insightpilot_reader
         """)
+        connection.execute("GRANT SELECT (tenant_id, order_id, status) ON public.orders TO insightpilot_reader")
+        connection.execute("GRANT SELECT (tenant_id, product_id, region, channel, ordered_at, status, paid_amount_cents) ON public.orders TO insightpilot_reader")
+        connection.execute("GRANT SELECT (tenant_id, refund_id, order_id, refunded_at, amount_cents, status) ON public.refunds TO insightpilot_reader")
+        connection.execute("GRANT SELECT (tenant_id, product_id, category) ON public.products TO insightpilot_reader")
+        connection.execute("GRANT SELECT (key, value) ON public.data_meta TO insightpilot_reader")
         for tenant in TENANTS:
             with connection.cursor() as cursor:
                 cursor.executemany(
@@ -176,6 +237,16 @@ def prepare_postgres(admin_dsn: str, app_role: str, app_password: str) -> dict:
                     "INSERT INTO public.inventory_cogs_events "
                     "(event_id, category, sold_at, cogs_cents, tenant_id) VALUES (%s, %s, %s, %s, %s)",
                     [(*row, tenant) for row in COGS[tenant]])
+                cursor.executemany(
+                    "INSERT INTO public.orders (order_id, product_id, region, channel, ordered_at, status, paid_amount_cents, tenant_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    [(*row, tenant) for row in ORDERS[tenant]])
+                cursor.execute("INSERT INTO public.products (product_id, category, tenant_id) VALUES (%s, %s, %s)",
+                               ("p1", "synthetic", tenant))
+                cursor.executemany(
+                    "INSERT INTO public.refunds (refund_id, order_id, refunded_at, amount_cents, status, tenant_id) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    [(*row, tenant) for row in REFUNDS[tenant]])
         roles = {row[0]: {"superuser": row[1], "bypass_rls": row[2], "can_login": row[3]}
                  for row in connection.execute(
                      "SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles "
@@ -240,6 +311,39 @@ def verify(sqlite_a: Path, sqlite_b: Path, app_dsn: str, admin_dsn: str,
             pg_engine.close()
         sqlite_results[tenant] = sqlite_rows
         postgres_results[tenant] = pg_rows
+    join_plan = QueryPlan("refund_amount_by_status", "2026-11-01", "2026-11-03", None, "refund_status")
+    join_query = compile_query(join_plan)
+    join_sqlite_results = {}
+    join_postgres_results = {}
+    from sqlglot import transpile
+    postgres_join_sql = transpile(join_query.sql, read="sqlite", write="postgres", pretty=False)[0]
+    for tenant, database in (("tenant-a", sqlite_a), ("tenant-b", sqlite_b)):
+        with closing(sqlite3.connect(database)) as connection:
+            cursor = connection.execute(join_query.sql, join_query.params)
+            join_sqlite_results[tenant] = [dict(zip([item[0] for item in cursor.description], row))
+                                           for row in cursor.fetchall()]
+        import psycopg
+        with psycopg.connect(app_dsn, connect_timeout=5) as connection:
+            with connection.transaction():
+                connection.execute("SET TRANSACTION READ ONLY")
+                connection.execute("SET LOCAL ROLE insightpilot_reader")
+                connection.execute("SELECT set_config('app.tenant_id', %s, true)", (tenant,))
+                cursor = connection.execute(postgres_join_sql, join_query.params)
+                join_postgres_results[tenant] = [
+                    {key: int(value) if isinstance(value, Decimal) and value == value.to_integral_value()
+                     else value for key, value in zip([item.name for item in cursor.description], row)}
+                    for row in cursor.fetchall()
+                ]
+    join_expected = {
+        "tenant-a": [{"group_value": "approved", "amount_cents": 3000},
+                     {"group_value": "rejected", "amount_cents": 1000}],
+        "tenant-b": [{"group_value": "approved", "amount_cents": 9000}],
+    }
+    join_parity = {
+        tenant: (join_sqlite_results[tenant] == join_expected[tenant]
+                 and join_postgres_results[tenant] == join_expected[tenant])
+        for tenant in TENANTS
+    }
     probes = collect_rls_probes(app_dsn)
     parity = {tenant: strict_rows_equal(sqlite_results[tenant], postgres_results[tenant])
               for tenant in TENANTS}
@@ -247,7 +351,8 @@ def verify(sqlite_a: Path, sqlite_b: Path, app_dsn: str, admin_dsn: str,
         roles.get("insightpilot_reader") == {"superuser": False, "bypass_rls": False, "can_login": False}
         and roles.get(app_role) == {"superuser": False, "bypass_rls": False, "can_login": True}
     )
-    passed = all(parity.values()) and tenant_rls_passes(probes) and roles_pass
+    passed = all(parity.values()) and all(join_parity.values()) and tenant_rls_passes(probes) and roles_pass
+    root = Path(__file__).resolve().parents[1]
     return {
         "schema_version": 1,
         "kind": "ip1_synthetic_sqlite_postgres_metric_parity",
@@ -255,10 +360,21 @@ def verify(sqlite_a: Path, sqlite_b: Path, app_dsn: str, admin_dsn: str,
         "synthetic_only": True,
         "model_calls": 0,
         "source_git_sha": source_git_sha,
+        "semantic_model_sha256": hashlib.sha256(
+            (root / "config" / "semantic_model.yaml").read_bytes()).hexdigest(),
+        "verifier_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "metric": {"id": plan.metric_id, "version": "1.0.0", "timezone": "Asia/Shanghai",
                    "period_start": plan.start_date, "period_end_exclusive": plan.end_date},
         "parity": {tenant: {"strict_equal": parity[tenant], "sqlite_rows": sqlite_results[tenant],
                             "postgres_rows": postgres_results[tenant]} for tenant in TENANTS},
+        "declarative_join_parity": {
+            "metric_id": join_plan.metric_id,
+            "sql_contains_approved_join": 'JOIN "refunds"' in join_query.sql,
+            "tenants": {tenant: {"strict_equal_to_independent_oracle": join_parity[tenant],
+                                 "sqlite_rows": join_sqlite_results[tenant],
+                                 "postgres_rows": join_postgres_results[tenant],
+                                 "oracle_rows": join_expected[tenant]} for tenant in TENANTS},
+        },
         "tenant_rls": {"status": "passed" if tenant_rls_passes(probes) else "failed",
                        "probes": probes},
         "roles": {"status": "passed" if roles_pass else "failed", "attributes": roles},
@@ -280,9 +396,12 @@ def main() -> None:
             os.environ["IP1_PARITY_SOURCE_GIT_SHA"],
         )
     except Exception as exc:
+        safe_message = re.sub(r"(?i)postgres(?:ql)?://\S+", "<dsn-redacted>", str(exc))
+        safe_message = re.sub(r"(?i)password=\S+", "password=<redacted>", safe_message)
         result = {"schema_version": 1, "kind": "ip1_synthetic_sqlite_postgres_metric_parity",
                   "status": "failed", "synthetic_only": True, "model_calls": 0,
-                  "error_type": type(exc).__name__}
+                  "error_type": type(exc).__name__, "sqlstate": getattr(exc, "sqlstate", None),
+                  "error_message": safe_message[:400]}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"status": result["status"], "kind": result["kind"],

@@ -4,6 +4,7 @@ import tempfile
 import subprocess
 import sys
 import json
+import hashlib
 import unittest
 from pathlib import Path
 
@@ -36,6 +37,24 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertNotIn("127.0.0.1", serialized)
         self.assertNotIn("password", serialized.lower())
 
+    def test_declarative_postgres_join_host_report_matches_both_tenant_oracles(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-07.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(report["declarative_join_parity"]["metric_id"], "refund_amount_by_status")
+        self.assertTrue(report["declarative_join_parity"]["sql_contains_approved_join"])
+        self.assertTrue(all(item["strict_equal_to_independent_oracle"] for item in
+                            report["declarative_join_parity"]["tenants"].values()))
+        self.assertEqual(report["tenant_rls"]["status"], "passed")
+        self.assertRegex(report["semantic_model_sha256"], r"^[0-9a-f]{64}$")
+        self.assertRegex(report["verifier_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
+            (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
+        self.assertEqual(report["verifier_sha256"], hashlib.sha256(
+            (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
+
     def test_verifier_imports_project_from_an_external_working_directory(self):
         root = Path(__file__).resolve().parents[1]
         script = root / "scripts/verify_ip1_sqlite_postgres_parity.py"
@@ -53,7 +72,7 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
                              "inventory_category")
             rows, data_version = SQLiteQueryEngine(database).execute_readonly(compile_query(plan))
 
-        self.assertEqual(data_version, "ip1-parity-synthetic-v1")
+        self.assertEqual(data_version, "insightpilot-inventory-v1")
         self.assertEqual(rows, [
             {"group_value": "alpha", "numerator_cents": 10_000,
              "denominator_cents": 20_000.0, "value": 0.5},

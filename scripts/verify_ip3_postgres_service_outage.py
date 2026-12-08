@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -120,9 +121,57 @@ def _record(status: int, body: dict, headers: dict) -> dict:
             "failure_layer": (result.get("failure_detail") or {}).get("layer"),
             "failure_category": (result.get("failure_detail") or {}).get("category"),
             "model_call_count": result.get("model_call_count"),
+            "cache_hit": result.get("cache_hit"),
             "idempotency_replay": headers.get("idempotency-replay") == "true",
             "api_protocol_error": headers.get("api-protocol-error"),
             "api_response_bytes": int(headers.get("api-response-bytes", "0"))}
+
+
+def _source_identity(fixture_path: Path) -> dict:
+    files = (
+        COMPOSE,
+        ROOT / "config" / "semantic_model.yaml",
+        ROOT / "data" / "ip3_reliability_fixture.py",
+        ROOT / "docs" / "postgresql-ip3-reliability-bootstrap.sql",
+        ROOT / "insightpilot" / "agent.py",
+        ROOT / "insightpilot" / "api.py",
+        ROOT / "insightpilot" / "query_engine.py",
+        ROOT / "insightpilot" / "semantic_model.py",
+        ROOT / "insightpilot" / "sql.py",
+        ROOT / "insightpilot" / "verification.py",
+        ROOT / "scripts" / "ip3_postgres_probe_app.py",
+        ROOT / "scripts" / "prepare_ip4_postgres.py",
+        Path(__file__).resolve(),
+    )
+    revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                              text=True, capture_output=True, timeout=5)
+    return {
+        "git_head": revision.stdout.strip() if revision.returncode == 0 else None,
+        "git_worktree_may_be_dirty": True,
+        "sha256_files": {
+            str(path.relative_to(ROOT).as_posix()): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in files
+        },
+        "fixture_sha256": hashlib.sha256(fixture_path.read_bytes()).hexdigest(),
+    }
+
+
+def _project_cleanup_state() -> dict:
+    containers = compose("ps", "-a", "-q", check=False)
+    networks = subprocess.run(
+        ["docker", "network", "ls", "--quiet", "--filter", f"label=com.docker.compose.project={PROJECT}"],
+        cwd=ROOT, text=True, capture_output=True, timeout=10,
+    )
+    container_ids = containers.stdout.splitlines() if containers.returncode == 0 else ["inspection_failed"]
+    network_ids = networks.stdout.splitlines() if networks.returncode == 0 else ["inspection_failed"]
+    return {
+        "container_check": "passed" if containers.returncode == 0 else "failed",
+        "container_count": len(container_ids),
+        "network_check": "passed" if networks.returncode == 0 else "failed",
+        "network_count": len(network_ids),
+        "volumes_deleted": False,
+        "empty": containers.returncode == 0 and networks.returncode == 0 and not container_ids and not network_ids,
+    }
 
 
 def _port_available(port: int) -> bool:
@@ -215,10 +264,11 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
               "planner": "fixed local planner with invocation counter",
               "fixture_identity": {"data_version": expected_identity[0],
                                    "data_fingerprint": expected_identity[1]},
+              "source_identity": _source_identity(fixture_path),
               "expected": {"baseline": "200 answered; planner calls 1",
                            "database_down": "502 failed at dataset; model calls 0; run persisted failed",
                            "same_key_replay": "502 same run_id with replay marker; planner count unchanged",
-                           "recovery": "200 answered after PostgreSQL restart; planner calls 2"},
+                           "recovery": "200 answered after PostgreSQL restart; cached plan reused; planner calls 1"},
               "steps": {}, "compose_cleanup": True}
     started = time.perf_counter()
     compose_started = False
@@ -318,8 +368,9 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
             "direct_db_probe_status": direct_probe.get("status"),
             "pool_stats_http_status": pool_status, "pool_stats_before_analysis": pool_before,
             "pool_stats_after_analysis": pool_after}
-        if not (status == 200 and recovered.get("status") == "answered" and calls_after_recovery == 2):
-            raise RuntimeError("API/connection pool did not recover after PostgreSQL service restart")
+        if not (status == 200 and recovered.get("status") == "answered" and
+                recovered.get("cache_hit") is True and calls_after_recovery == 1):
+            raise RuntimeError("API/connection pool did not recover with the cached plan after PostgreSQL service restart")
         report["status"] = "passed"
     except Exception as exc:
         report["status"] = "failed"
@@ -341,7 +392,11 @@ def verify(fixture_path: Path, output_path: Path) -> dict:
         if compose_started:
             try:
                 cleanup = compose("down", "--remove-orphans", check=False, timeout=60)
-                report["compose_cleanup"] = cleanup.returncode == 0
+                report["cleanup_verification"] = _project_cleanup_state() if cleanup.returncode == 0 else {
+                    "container_check": "skipped", "network_check": "skipped", "empty": False,
+                    "volumes_deleted": False,
+                }
+                report["compose_cleanup"] = cleanup.returncode == 0 and report["cleanup_verification"]["empty"]
                 if cleanup.returncode:
                     report["cleanup_error"] = f"docker compose down exited with {cleanup.returncode}"
             except Exception as exc:

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from decimal import Decimal
+import sqlite3
 from threading import Event
 
 from .planner import QueryPlan
 from .marketing_oracle import calculate_marketing_net_roi
 from .inventory_oracle import calculate_inventory_turnover
+from .metrics import METRICS
 from .runner import execute_readonly
 from .sql import CompiledQuery
+from .semantic_model import _validate_declarative_template, load_semantic_model
 
 
 def _order_filters(plan: QueryPlan, alias: str = "o") -> tuple[str, list[str]]:
@@ -24,23 +27,31 @@ def _order_filters(plan: QueryPlan, alias: str = "o") -> tuple[str, list[str]]:
 def compile_verification_query(plan: QueryPlan) -> CompiledQuery:
     if plan.metric_id == "approved_refund_campaign_attribution":
         where, params = _order_filters(plan)
-        sql = f"""WITH eligible_orders AS (
+        sql = f"""WITH eligible_orders AS MATERIALIZED (
  SELECT o.order_id FROM orders o WHERE {where}
 ), refunds_by_order AS (
  SELECT r.order_id,SUM(r.amount_cents) AS refund_cents
- FROM eligible_orders e CROSS JOIN refunds r ON r.order_id=e.order_id
+ FROM eligible_orders e JOIN refunds r ON r.order_id=e.order_id
  WHERE r.status='approved' GROUP BY r.order_id
 ), grouped AS (
  SELECT COALESCE(c.campaign_name,'未归因') AS group_value,
-        SUM(COALESCE(r.refund_cents,0)*CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS numerator_cents
- FROM eligible_orders o LEFT JOIN refunds_by_order r ON r.order_id=o.order_id
- LEFT JOIN campaign_attributions a ON a.order_id=o.order_id
+        SUM(r.refund_cents*CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS numerator_cents
+ FROM refunds_by_order r LEFT JOIN campaign_attributions a ON a.order_id=r.order_id
  LEFT JOIN campaigns c ON c.campaign_id=a.campaign_id
  GROUP BY COALESCE(c.campaign_name,'未归因')
+), campaign_keys AS (
+ SELECT c.campaign_name AS group_value FROM eligible_orders e
+ JOIN campaign_attributions a ON a.order_id=e.order_id
+ JOIN campaigns c ON c.campaign_id=a.campaign_id
+ UNION SELECT '未归因' FROM eligible_orders e
+ WHERE NOT EXISTS (SELECT 1 FROM campaign_attributions a WHERE a.order_id=e.order_id)
+), totals AS (
+ SELECT k.group_value,COALESCE(g.numerator_cents,0) AS numerator_cents
+ FROM campaign_keys k LEFT JOIN grouped g ON g.group_value=k.group_value
 )
 SELECT group_value,numerator_cents,SUM(numerator_cents) OVER () AS denominator_cents
-FROM grouped ORDER BY group_value LIMIT 100"""
-        return CompiledQuery(sql, tuple(params))
+FROM totals ORDER BY group_value LIMIT 100"""
+        return CompiledQuery(sql, tuple(params), vm_step_budget=1_000_000)
     if plan.metric_id == "refund_amount_by_status" and plan.dimension == "refund_status":
         start, end = plan.periods[0] if plan.periods else (plan.start_date, plan.end_date)
         filters = ["r.refunded_at>=?", "r.refunded_at<?", "o.status='paid'"]
@@ -219,10 +230,158 @@ LIMIT 1"""
     raise ValueError("No verifier exists for this metric")
 
 
-def verify_result(plan: QueryPlan, rows: list[dict], database_path, cancel_event: Event | None = None) -> dict:
+def _verify_declarative_aggregate(plan: QueryPlan, rows: list[dict], database_path,
+                                 semantic_model: dict, cancel_event: Event | None,
+                                 backend_name: str, reference_identity_verified: bool) -> dict:
+    """Verify templates against the independent SQLite reference when identities match."""
+    template = semantic_model.get("query_templates", {}).get(plan.metric_id)
+    reference_allowed = backend_name == "sqlite" or (
+        backend_name == "postgresql" and reference_identity_verified
+    )
+    if not isinstance(template, dict) or not reference_allowed:
+        return {"passed": False, "method": "declarative_oracle_unsupported",
+                "checks": {"reference_identity_verified": reference_identity_verified}}
+    metric = next((item for item in semantic_model.get("metrics", [])
+                   if item.get("metric_id") == plan.metric_id), None)
+    if metric is None:
+        return {"passed": False, "method": "declarative_oracle_invalid_template",
+                "checks": {"metric_contract": False}}
+    approved_joins = {(item["left"], item["right"], item["type"])
+                      for item in semantic_model.get("allowed_joins", [])}
+    try:
+        _validate_declarative_template(template, metric, semantic_model, approved_joins)
+    except (KeyError, TypeError, ValueError):
+        return {"passed": False, "method": "declarative_oracle_invalid_template",
+                "checks": {"validated_template": False}}
+    source = template.get("source_table")
+    if cancel_event is not None and cancel_event.is_set():
+        from .runner import QueryCancelledError
+        raise QueryCancelledError("分析已取消。")
+    references = [template["value_field"], template["time_field"]]
+    references.extend(item["field"] for item in template["filters"])
+    for join in template["joins"]:
+        references.extend((join["left"], join["right"]))
+    dimension_field = template["dimensions"].get(plan.dimension) if plan.dimension else None
+    if plan.dimension and dimension_field is None:
+        return {"passed": False, "method": "declarative_oracle_unsupported",
+                "checks": {"dimension_supported": False}}
+    if dimension_field:
+        references.append(dimension_field)
+    if plan.region is not None:
+        region_field = template["dimensions"].get("region")
+        if region_field is None:
+            return {"passed": False, "method": "declarative_oracle_unsupported",
+                    "checks": {"region_supported": False}}
+        references.append(region_field)
+    columns_by_table: dict[str, list[str]] = {}
+    for reference in references:
+        table, column = reference.split(".", 1)
+        if column not in columns_by_table.setdefault(table, []):
+            columns_by_table[table].append(column)
+    uri = database_path.resolve().as_uri() + "?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA query_only=ON")
+        table_rows = {}
+        for table, columns in columns_by_table.items():
+            sql = f'SELECT {", ".join(chr(34) + name + chr(34) for name in columns)} FROM "{table}"'
+            table_rows[table] = [dict(row) for row in connection.execute(sql)]
+    finally:
+        connection.close()
+
+    joined_rows = [{f"{source}.{column}": value for column, value in row.items()}
+                   for row in table_rows[source]]
+    for join in template["joins"]:
+        left_ref, right_ref = join["left"], join["right"]
+        right_table = right_ref.split(".", 1)[0]
+        join_index = right_ref.split(".", 1)[1]
+        right_fields = columns_by_table[right_table]
+        expanded = []
+        for left_row in joined_rows:
+            matched = False
+            left_value = left_row.get(left_ref)
+            if left_value is not None:
+                for right_row in table_rows[right_table]:
+                    if right_row.get(join_index) == left_value:
+                        expanded.append({**left_row, **{
+                            f"{right_table}.{column}": value for column, value in right_row.items()
+                        }})
+                        matched = True
+            if not matched and join["type"] == "left":
+                expanded.append({**left_row, **{f"{right_table}.{column}": None for column in right_fields}})
+        joined_rows = expanded
+
+    time_field = template["time_field"]
+    value_field = template["value_field"]
+    start, end = plan.start_date + "T00:00:00Z", plan.end_date + "T00:00:00Z"
+    groups: dict[object, list[object]] = {}
+    for source_row in joined_rows:
+        if cancel_event is not None and cancel_event.is_set():
+            from .runner import QueryCancelledError
+            raise QueryCancelledError("分析已取消。")
+        timestamp = source_row.get(time_field)
+        if timestamp is None or not start <= str(timestamp) < end:
+            continue
+        accepted = True
+        for item in template["filters"]:
+            value = source_row.get(item["field"])
+            if item["operator"] == "eq" and value != item["value"]:
+                accepted = False
+                break
+            if item["operator"] == "in" and value not in item["value"]:
+                accepted = False
+                break
+        if not accepted:
+            continue
+        if plan.region is not None and source_row.get(
+                template["dimensions"]["region"].split(".", 1)[1]) != plan.region:
+            continue
+        group = source_row.get(dimension_field) if dimension_field else "全部"
+        groups.setdefault(group, []).append(source_row.get(value_field))
+
+    if not dimension_field and not groups:
+        groups["全部"] = []
+    aggregate = template["aggregation"]
+    expected = {}
+    for group, values in groups.items():
+        present = [value for value in values if value is not None]
+        if aggregate == "count":
+            result = len(present)
+        elif not present:
+            result = None
+        elif aggregate == "sum":
+            result = sum(present)
+        elif aggregate == "avg":
+            result = sum(present) / len(present)
+        elif aggregate == "min":
+            result = min(present)
+        else:
+            result = max(present)
+        expected[group] = result
+    actual = {row.get("group_value"): row.get("amount_cents" if aggregate == "sum" else "value")
+              for row in rows}
+    groups_match = actual.keys() == expected.keys()
+    values_match = groups_match and all(
+        (actual[key] is None and expected[key] is None)
+        or (actual[key] is not None and expected[key] is not None
+            and abs(float(actual[key]) - float(expected[key])) <= 1e-9)
+        for key in expected
+    )
+    return {"passed": groups_match and values_match, "method": "independent_python_declarative_aggregate",
+            "checks": {"groups_match": groups_match, "aggregate_values_match": values_match}}
+
+
+def verify_result(plan: QueryPlan, rows: list[dict], database_path, cancel_event: Event | None = None,
+                  *, semantic_model: dict | None = None, backend_name: str = "sqlite",
+                  reference_identity_verified: bool = False) -> dict:
     # psycopg returns PostgreSQL NUMERIC as Decimal; SQLite returns int/float.
     rows = [{key: float(value) if isinstance(value, Decimal) else value for key, value in row.items()}
             for row in rows]
+    model = semantic_model or load_semantic_model()
+    if plan.metric_id in model.get("query_templates", {}) and plan.metric_id not in METRICS:
+        return _verify_declarative_aggregate(plan, rows, database_path, model, cancel_event,
+                                             backend_name, reference_identity_verified)
     if plan.metric_id == "inventory_turnover":
         if cancel_event is not None and cancel_event.is_set():
             from .runner import QueryCancelledError

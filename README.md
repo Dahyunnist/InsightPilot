@@ -2,7 +2,7 @@
 
 本地、只读的零售分析 Agent 原型。支持退款指标、campaign 归因与合成营销净 ROI；要求明确日历日期。
 
-电商退款率与营销 ROI 是财务决策指标，必须固定分子、分母、日期窗和数据版本，结果还要能复核。自由 Text-to-SQL 会让退款订单率与退款金额率口径混淆，也可能跨租户读数、泄露 PII 或执行写操作；临时拼出的 SQL 难以稳定审计和重放。InsightPilot 因此只让模型选择登记指标和维度，再由模板编译 SQL；SQLGlot AST 白名单、SQLite 只读授权、2 秒超时和 250,000 VM 指令预算共同拦截越权与超耗。50,000 单均为固定种子的合成订单，不是客户数据或生产效果证明。
+电商退款率与营销 ROI 是财务决策指标，必须固定分子、分母、日期窗和数据版本，结果还要能复核。自由 Text-to-SQL 会让退款订单率与退款金额率口径混淆，也可能跨租户读数、泄露 PII 或执行写操作；临时拼出的 SQL 难以稳定审计和重放。InsightPilot 因此只让模型选择登记指标和维度，再由模板编译 SQL；SQLGlot AST 白名单、SQLite 只读授权、2 秒超时和 250,000 条 SQLite 虚拟机指令预算共同拦截越权与超耗。固定全年 campaign attribution 模板单独限 1,000,000 步，仍受 2 秒超时约束。50,000 单均为固定种子的合成订单，不是客户数据或生产效果证明。
 
 ## 启动
 
@@ -36,7 +36,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m insightpilot.cli "2026-10-05 到 2026-10-11 各品类批准退款金额贡献度是多少？"
 ```
 
-回答带指标公式、日期区间、数据版本、参数化 SQL、结果行和独立汇总复核。所有 SQL 来自本地模板；模型只抽取结构化计划。SQLGlot AST 白名单、SQLite authorizer、只读 URI、`query_only`、2 秒执行上限、250,000 条 SQLite 虚拟机指令预算与 100 行上限共同约束查询。兼容历史多域数据和小型 S7 夹具时保留 20 倍扫描额度；新的 50,000 单 S4 v3 基准严格使用 250,000 步。
+回答带指标公式、日期区间、数据版本、参数化 SQL、结果行和独立汇总复核。所有 SQL 来自本地模板；模型只抽取结构化计划。SQLGlot AST 白名单、SQLite authorizer、只读 URI、`query_only`、2 秒执行上限、250,000 条 SQLite 虚拟机指令预算与 100 行上限共同约束查询。固定全年 campaign attribution 模板单独限 1,000,000 步，仍受 2 秒上限约束。兼容历史多域数据和小型 S7 夹具时保留 20 倍扫描额度；新的 50,000 单 S4 v3 基准仍使用 250,000 步。
 
 当前会澄清相对日期、模糊退款率和多指标问题；会拒绝写请求与个人信息请求。固定数据只有 30 单和 32 条退款，不能代表真实企业数据。扫描预算按 SQLite 虚拟机指令计，不是物理磁盘字节数。
 
@@ -68,6 +68,14 @@ S4 的 16/16 是历史结果：12 次正常回答调用模型；2 次澄清与 2
 
 IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数据，以及合成营销 ROI 指标。运行 `python -m data.multidomain_seed` 生成 `data/insightpilot-multidomain.sqlite`；ROI 公式、费用事件去重、退款撤销、UTC 边界和未归因口径见 [多域数据契约](docs/enterprise-data-contract.md)。`python -m data.build_marketing_roi_holdout` 冻结开发/测试题与独立 gold。当前这些小集合用于离线口径回归，不是模型能力估计。
 
+### 声明式语义配置与缓存
+
+`config/semantic_model.yaml` 是受严格校验的 JSON 子集 YAML，集中声明表字段白名单、必需 schema、已批准 join、地区别名、指标结果单位和查询模板。加载器返回独立副本；Agent 与规划器也会复制并重验注入配置。SQLite 在引擎创建时按 `data_meta.data_version` 校验当前可用指标的表与 lineage 字段；API startup 以只读 reader 角色校验 PostgreSQL schema，其他入口在首次租户只读事务中校验。schema 不符会在服务接收查询前失败。旧指标仍引用逐项审阅的 SQL 模板；`refund_amount_by_status` 已改用受限声明式聚合配置，由白名单字段、批准的 `orders`/`refunds` JOIN、绑定参数与 `refunds.status` 维度生成 SQL。SQLite fixture 实测执行并用独立 Python oracle 复核；PostgreSQL adapter fake 测试证明 JOIN SQL 可转成 psycopg 参数格式且绑定参数、只读角色和 tenant scope。2026-12-07 隔离宿主验收验证真实 PostgreSQL schema 校验、只读查询、连接终止后的池恢复、数据库服务中断时失败落盘与幂等重放、服务恢复后的缓存查询；全程固定本地 planner，外部模型调用为 0。另在两份极小合成租户夹具上实跑声明式退款状态 JOIN：SQLite 与 PostgreSQL 的结果均匹配独立 Python oracle，RLS 探针未泄露跨租户行，模型调用为 0。报告绑定 semantic model 与 verifier 的 SHA-256，详见 [PostgreSQL 声明式 JOIN 宿主报告](reports/ip1-semantic-join-postgres-host-2026-12-07.json)。该结果只覆盖一个聚合查询和两份微型合成夹具，不代表完整业务指标、生产数据或性能。图表单位由指标合同驱动；混合单位结果不生成单值图表。添加配置不能绕过 schema、字段血缘、SQL AST 或结果复核门控。
+
+`SemanticPlanCache` 按规范化问题、租户、scope、授权地区、数据版本/指纹和目录版本隔离，带 TTL 与容量上限。缓存命中仍重新检查权限、编译并执行只读 SQL。可通过 `INSIGHTPILOT_TRACE_JSONL` 输出固定字段审计记录，含指标、SQL 哈希、缓存命中、行数与耗时，不写问题、SQL 原文或结果。
+
+S4 v3 语义缓存 r5 报告每轮跑 30 道冻结合成题，冷/热各 30/30；绑定 blind、gold、50,000 单数据库、实际数据指纹、evaluator 源码 SHA-256、当前语义配置 SHA-256 和审计文件哈希。冷态规划器调用 23 次，热态 8 次；15 个已回答用例全部命中缓存。r5 单次本机 P95 为 29.826/28.444 ms，不能证明稳定延迟收益。报告明确 0 模型调用、观测模型成本 USD 0、成本节省未测量；这是 RulePlanner/SQLite 确定性回归，不是模型盲测或生产性能测试。r2 是历史报告，未记录 evaluator 源码哈希；r3/r4/r5 绑定 evaluator、语义配置与数据指纹。审计哈希与样本边界见[语义缓存 r5 报告](reports/s4-v3-semantic-cache-2026-12-07-r5.json)及[脱敏审计记录](reports/s4-v3-semantic-cache-2026-12-07-r5.audit.jsonl)。API/MCP 权限一致性、S3 接口与 IP3 追踪集成回归另跑 11 项，全部通过；需允许本机 loopback socketpair。该回归有 20 条 FastAPI 生命周期弃用警告。
+
 ## S7 企业合成基准与归因
 
 原 S0 固定夹具保持不变。新增 `data/enterprise_seed.py` 生成确定性 50,000 单、约 10,000 笔退款的扩展库，含 4 地区、4 渠道、6 品类、客户分层、20 活动、多触点权重、迟到入库退款和约 1% 缺失归因。运行 `python -m data.enterprise_seed` 后，以 `INSIGHTPILOT_DATABASE_PATH=data/insightpilot-enterprise.sqlite` 切换数据。`data.enterprise_seed.quality_report()` 输出 orphan、超额退款、权重错误、迟到行和归因覆盖率。新活动归因需 enterprise 数据版本；S0 上会澄清，不会发 SQL。表粒度和字段约束见 [enterprise 数据契约](docs/enterprise-data-contract.md)。
@@ -96,7 +104,7 @@ S14 v3 三轮结果为 33/33，含 12 次正确数值模型回答；题目级 Wi
 
 运行 `.venv/Scripts/python -m insightpilot.strategy_experiment`，从配对消融估计检索动作奖励，用 B03 冻结评估。当前训练偏向语义检索，但冻结集没有胜过固定检索基线；不支持 Agentic-RL 声明。详见 [S9 学习记录](docs/learning/stage-S9.md) 和 [策略报告](reports/strategy-experiment.json)。
 
-IP-3 有两次宿主矩阵记录。自动化报告绑定代码提交 `7b35444`：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、预期限流 12/20，未出现 503，P95 分别为 199.494、199.769、222.405 ms。最新复测绑定代码提交 `489d5f6`，状态为用户终端回报：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、12/20 因 `concurrency_limit` 返回 429，未出现 503。P95 分别为 217.501、219.483、297.175 ms；并发 20 的 P95 含 429 响应。该次同时通过取消终态、PostgreSQL 故障恢复、重启恢复和三个专用 Compose 项目清理；26 个请求 ID 均匹配。该次报告由用户终端输出归档，未在本工作树独立复核。两次均为合成数据、固定本地 planner、0 模型/API 调用；单次本机突发不代表生产 SLA 或持续吞吐。详见[自动化矩阵报告](reports/ip3-reliability-matrix-2026-12-02-r5.json)与[最新用户宿主摘要](reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json)。
+IP-3 有两次宿主矩阵记录。自动化报告绑定代码提交 `7b35444`：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、预期限流 12/20，未出现 503，P95 分别为 199.494、199.769、222.405 ms。最新复测绑定代码提交 `489d5f6`，状态为用户终端回报：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、12/20 因 `concurrency_limit` 返回 429，未出现 503。P95 分别为 217.501、219.483、297.175 ms；并发 20 的 P95 含 429 响应。该次同时通过取消终态、PostgreSQL 故障恢复、重启恢复和三个专用 Compose 项目清理；26 个请求 ID 均匹配。该次报告由用户终端输出归档，未在本工作树独立复核。2026-12-07 本工作树又独立运行专用 PostgreSQL 服务故障验收：连接终止后连接池恢复；数据库关闭期间 API 仍健康，分析以 502/`database_execution` 持久化失败，同键重放复用原 run ID，planner 未再次调用；数据库恢复后只读请求成功，复用缓存计划。合成 fixture、固定 planner、外部模型调用为 0，容器/网络清理通过、卷保留。详见[PostgreSQL 宿主故障验收](reports/ip3-postgres-service-outage-2026-12-07.json)。所有本机矩阵均不代表生产 SLA 或持续吞吐；并发数据见[自动化矩阵报告](reports/ip3-reliability-matrix-2026-12-02-r5.json)与[最新用户宿主摘要](reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json)。
 
 
 S4 v3 最新已归档五轮确定性重复基线：每轮 30/30、数值 oracle 15/15；P95（ms）为 21.171, 22.071, 22.794, 22.287, 22.291，评测器源码 SHA-256 为 `4dcef7d286590c049d9c3a00f1cd2bc96600d633e92ee5aef51803305ac8e01f`。每轮执行 15 次只读数值查询；最高采样 VM 步数下界 216,000/250,000，无超时或 VM 预算拦截。这里的零拦截表示五轮样本未超限；超时和 VM 超限拒绝另由 [边界测试](tests/test_query_engine_contract.py) 使用合成夹具验证。固定 50,000 单数据质量核查无孤儿退款、超额批准退款、异常归因权重；498 单无归因是合成数据预设边界。同一合成集重复运行不构成模型能力或生产 SLA 证据。运行 `python scripts/reproduce_s4_v3_rule.py` 可在系统临时目录重建数据并运行五轮，聚合 JSON 输出到 stdout，不读取仓库 `.tmp/`，也不覆盖已提交报告。如需保存结果，`--output` 必须指向新路径；该选项会覆盖已存在文件。详见 [最新五轮聚合报告](reports/s4-v3-rule-repeatability-2026-12-02-r3.json)。

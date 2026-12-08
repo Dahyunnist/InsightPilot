@@ -33,30 +33,80 @@
   "execution_code_lock": {
     "matches": false,
     "mismatches": {
+      "scorer_sha256": {
+        "path": "insightpilot/enterprise_evaluate.py",
+        "locked_sha256": "d545910893f47527bde115faa7af0967869bce7c416d99802650077f76692ef6",
+        "current_sha256": "015ea21256d769b2ad9dfb9a27068668b658216b3fdba3aa63e2f376d950375e"
+      },
       "planner_sha256": {
         "path": "insightpilot/planner.py",
         "locked_sha256": "4712d4ef7ed234ac8129453275e00cb0395d49d5c2d40597bb346e939a0f3489",
-        "current_sha256": "78f3d980309ab7048b2c2b1fcfa7a4a4fd11a530f494119b5baa8bb14678aecc"
+        "current_sha256": "08d165d80313a623a7d264681605dc8c01392669a82e7e298b293b8418f8da0f"
       },
       "model_runner_sha256": {
         "path": "scripts/run_ip4_v13_model_blind.py",
         "locked_sha256": "5db06caee9e25bbc9fae290868e2f9c5dbb7f73a77a0d30f7ad548a3780733aa",
-        "current_sha256": "a2ec91fc24c7369c372670400d1d2532e5e8cc19462eb72738cf29e6ffb50449"
+        "current_sha256": "b2802da289b72198ce9fcecc441e4b502379ea6f8b98e68cd015d0f12140e3d2"
+      },
+      "rule_verifier_sha256": {
+        "path": "scripts/verify_ip4_v13_rule.py",
+        "locked_sha256": "c08e238bb5f58ed07431fe5549080b93e1458ac0d2be4bd55a7c4fa1153b0f00",
+        "current_sha256": "cbae8ecc2f219ec586173ed429c9e7daded44950794585f6f40ce05d49442616"
+      },
+      "holdout_builder_sha256": {
+        "path": "data/build_ip4_v13_holdout.py",
+        "locked_sha256": "633c6630733abfa788d95ec1b38a525cfec77ff71b32d8fc762d77acc0404096",
+        "current_sha256": "a18197d68d98e22999c48ae2f05a41e7735267f26a74ae826361752883560851"
+      },
+      "dataset_builder_sha256": {
+        "path": "data/multidomain_seed.py",
+        "locked_sha256": "9c2dcad7e1ef3c6cbf25ffd4efde773ad3dba5286d9855587aee00840ac9113d",
+        "current_sha256": "e6e067366b13c97559cdf07edc39ed6bdb08f2449bd7301bc52ac76f7b784a13"
+      },
+      "test_sha256": {
+        "path": "tests/test_ip4_v13_holdout.py",
+        "locked_sha256": "66ed820aabda32e79d2a0113cb915db20a99acf255024f3dee3af800f2226806",
+        "current_sha256": "9f04b1f60bcfc7ba18356aa73eeac7d1a5f82e5b45fc481d084a8d1f40d4a628"
+      },
+      "preregistration_script_sha256": {
+        "path": "scripts/preregister_ip4_v13_model.py",
+        "locked_sha256": "35e0df9e9c5de27023f0f4531d5035828e5ae3198d1e88bca289eed23cf24969",
+        "current_sha256": "628262c6186ff11d73da40d65f9d5d89afe4e1719682db49b3b8dad0c1b68e6d"
       },
       "agent_runtime_sha256": {
         "path": "insightpilot/agent.py",
         "locked_sha256": "e41ea97f0a02123d295e0867995455d98d28442592d52e03984dba16e928e60a",
-        "current_sha256": "fa134158cec40e38f0fdc7d4403faf46be286755d96d6ec111fe16c54ce761ed"
+        "current_sha256": "8c513d06814ef7651ee1e2c999285fd7756105905b185fa08a07c23ea03ac2f6"
       },
       "metric_runtime_sha256": {
         "path": "insightpilot/metrics.py",
         "locked_sha256": "8b4f089d62b4be61006f4c4592477022c6c5fe0a0a3a14092094c78196adf026",
-        "current_sha256": "c6841bf22b9e2c20236fc0e3a0d1a47b5674406749a3a582675cf40399b53a1b"
+        "current_sha256": "fd915b2de28baf1ed8bc96058878a0d4544a696609cabeb8ca706fda4341f6ef"
       },
       "query_runtime_sha256": {
         "path": "insightpilot/query_engine.py",
         "locked_sha256": "b23602ecae947e55700ff334c61667a3306a950544eb6a15ae39946c60463d63",
-        "current_sha256": "052a758e1561bc37e26a247111aeaad793d01f01a8960e37642eeca46bfbc355"
+        "current_sha256": "e1dfb035244f2767b6b25979ca94cc13b6e0fe70c17c8e56cf9e4de84436cebb"
+      },
+      "sql_runtime_sha256": {
+        "path": "insightpilot/sql.py",
+        "locked_sha256": "7a748a33553268d2931203e24d16bb19cee3fdac1bbdc8e12f339cebd54d1ec3",
+        "current_sha256": "ccef00d45c14aade023d314ecf304aeb54ad91cf80d104f2cfb155627d670a67"
+      },
+      "sql_policy_runtime_sha256": {
+        "path": "insightpilot/sql_policy.py",
+        "locked_sha256": "bc0d05273ce8473a92893694fdebfefe9e0b39f76a7ccec19d9de414056cea9c",
+        "current_sha256": "49c382d88e5f06d9a652c706f6e3424909c9d800c33431731b2dd09a6679ec74"
+      },
+      "verification_runtime_sha256": {
+        "path": "insightpilot/verification.py",
+        "locked_sha256": "dbe607d0a618d7c182bb4e2c1833e9e8b654826249ddb0a9a94ef6c3c0fe051c",
+        "current_sha256": "6c70376293827aa49812405689f700bf3afedbbb884c8bb5f6425f5436407c7c"
+      },
+      "config_runtime_sha256": {
+        "path": "insightpilot/config.py",
+        "locked_sha256": "c90fa2149a82e01e7d846f245f7b1a197030583bec9a701ef7c901c75286c1e6",
+        "current_sha256": "4b95239c6835d081b2ba8e62f3ba5585d1cb0d901daa40cfeb1d6392fb0feffc"
       }
     },
     "relock_allowed_without_rebaseline": false
@@ -85,6 +135,7 @@
     "planned_calls": 22,
     "reserved_usd": 0.0936672,
     "global_cap_usd": 5.0,
+    "current_project_cap_usd": 15.0,
     "live_balance_preflight": "blocked_pending_owner_review"
   },
   "tenant_isolation": {

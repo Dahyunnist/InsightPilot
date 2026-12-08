@@ -112,13 +112,24 @@ try {
         blind_sha256 = (Get-FileHash -LiteralPath $V13BlindPath -Algorithm SHA256).Hash.ToLowerInvariant()
         gold_sha256 = (Get-FileHash -LiteralPath $V13GoldPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
-    $dbHash = (Get-FileHash -LiteralPath $Database -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($bundle.source_v13.manifest_sha256 -ne $hashes.manifest_sha256 -or
         $bundle.source_v13.blind_sha256 -ne $hashes.blind_sha256 -or
         $bundle.source_v13.gold_sha256 -ne $hashes.gold_sha256 -or
-        $source.case_count -ne 22 -or $bundle.case_count -ne 22 -or
-        $bundle.data.sqlite_sha256 -ne $dbHash) {
+        $source.case_count -ne 22 -or $bundle.case_count -ne 22) {
         throw 'frozen_hash_or_case_count_mismatch'
+    }
+
+    $Stage = 'dataset_identity'
+    $databaseCheck = Invoke-BoundedProcess $Python @('scripts/verify_ip4_database.py',
+        '--database', $Database, '--manifest', $BundleManifestPath) 90000 'dataset-identity' -CaptureStdout
+    if (-not $databaseCheck.finished -or $databaseCheck.exit_code -ne 0) {
+        throw 'frozen_database_identity_mismatch'
+    }
+    try { $databaseEvidence = $databaseCheck.stdout | ConvertFrom-Json } catch {
+        throw 'frozen_database_verification_output_invalid'
+    }
+    if ($databaseEvidence.status -ne 'passed' -or $databaseEvidence.model_calls -ne 0) {
+        throw 'frozen_database_identity_mismatch'
     }
 
     $Stage = 'local_dependencies'

@@ -1,0 +1,161 @@
+{
+  "created_at_utc": "2026-12-07T07:42:41.597163+00:00",
+  "status": "passed",
+  "scenario": "stop PostgreSQL service while API remains live; restore same container",
+  "synthetic_data_only": true,
+  "synthetic_fixture_only": true,
+  "external_model_calls": 0,
+  "fixture_profile": {
+    "paid_orders": 1,
+    "approved_refunds": 1,
+    "refund_rate": 0.1,
+    "tenant_copies": 2
+  },
+  "planner": "fixed local planner with invocation counter",
+  "fixture_identity": {
+    "data_version": "insightpilot-enterprise-v1",
+    "data_fingerprint": "6b143ad529667a1414d9ed82a7f6e81a2a7f51ce3a1151086395b2a75b23fdbf"
+  },
+  "source_identity": {
+    "git_head": "f284efe175110f0762c56ff758539e1f71a281ac",
+    "git_worktree_may_be_dirty": true,
+    "sha256_files": {
+      "docker-compose.ip3-db-outage.yml": "ce4e3fd5cb6de4a3c2ce1f4866bad1d03ddde6f673e5bdab82d22926e47b8692",
+      "config/semantic_model.yaml": "a7abe9dc0584d7796b9b28c002ee248f32bd825336b1ed4601149d3a33f6987a",
+      "data/ip3_reliability_fixture.py": "9150605ed7cf64a02c58a80a25eac4f2b75e5f370eeaccd584753515b115ff23",
+      "docs/postgresql-ip3-reliability-bootstrap.sql": "9542adf0622acd0ae4ca95dd175084716ecf8e4891d76f0300377e9010304f13",
+      "insightpilot/agent.py": "d221b1f2b76bbbd2ca2b9e470d4f9ae587d2998de41c542556d6b0def47153fe",
+      "insightpilot/api.py": "993149735c8627c97c47ce89d9f7192159451d1b6ce3982d2d0a7d10732ebfcc",
+      "insightpilot/query_engine.py": "e1dfb035244f2767b6b25979ca94cc13b6e0fe70c17c8e56cf9e4de84436cebb",
+      "insightpilot/semantic_model.py": "f55050c740af5a9a1056aca7a368ec80ab4e62ece431aa470490a0eb97f37ae1",
+      "insightpilot/sql.py": "ccef00d45c14aade023d314ecf304aeb54ad91cf80d104f2cfb155627d670a67",
+      "insightpilot/verification.py": "4f5f405b0d10d1a503d960580fe9654984331de2612da9b14482541024d2b7f6",
+      "scripts/ip3_postgres_probe_app.py": "520db32b97028c3b4c583335f5edfd4cf0959e20a559f42964110a12e6cbcb60",
+      "scripts/prepare_ip4_postgres.py": "92e13ecf880278c33d681442d15df24b964b44b1f203148d405c8a1e42d30da6",
+      "scripts/verify_ip3_postgres_service_outage.py": "9cb5d68fd41f63df8fd716e4f05520c59b06cf4f6734de20b146b881e7d128aa"
+    },
+    "fixture_sha256": "01781267e7baf783b7c00b8dd9ac8873392605faf09e5d2602f8d1fcc113bde2"
+  },
+  "expected": {
+    "baseline": "200 answered; planner calls 1",
+    "database_down": "502 failed at dataset; model calls 0; run persisted failed",
+    "same_key_replay": "502 same run_id with replay marker; planner count unchanged",
+    "recovery": "200 answered after PostgreSQL restart; cached plan reused; planner calls 1"
+  },
+  "steps": {
+    "connection_termination_and_recovery": {
+      "http_status": 200,
+      "status": "passed",
+      "error_class": null,
+      "failure_code": null,
+      "sqlstate": null,
+      "backend_terminated": true,
+      "disconnect_error_class": "AdminShutdown",
+      "recovery_query_completed": true,
+      "recovery_backend": "postgresql",
+      "recovery_attempts": 1,
+      "last_recovery_error_class": null,
+      "last_recovery_failure_code": null
+    },
+    "baseline": {
+      "http_status": 200,
+      "run_id": "5247543c-d42f-44b5-af8d-8931e305e703",
+      "status": "answered",
+      "stage": null,
+      "reason": null,
+      "failure_layer": null,
+      "failure_category": null,
+      "model_call_count": 1,
+      "cache_hit": false,
+      "idempotency_replay": false,
+      "api_protocol_error": null,
+      "api_response_bytes": 3118,
+      "planner_total_calls": 1
+    },
+    "api_liveness_during_db_outage": {
+      "http_status": 200,
+      "status": "ok"
+    },
+    "database_unavailable": {
+      "http_status": 502,
+      "run_id": "0116c369-058a-47ad-bc5f-70fd8dd8e537",
+      "status": "failed",
+      "stage": "dataset",
+      "reason": null,
+      "failure_layer": "db_execution",
+      "failure_category": "database_execution",
+      "model_call_count": 0,
+      "cache_hit": null,
+      "idempotency_replay": false,
+      "api_protocol_error": null,
+      "api_response_bytes": 939,
+      "planner_total_calls": 1,
+      "run_store_http_status": 200,
+      "persisted_run_status": "failed",
+      "persisted_result_stage": "dataset",
+      "persisted_model_call_count": 0,
+      "planning_not_reached": true
+    },
+    "idempotent_replay_while_down": {
+      "http_status": 502,
+      "run_id": "0116c369-058a-47ad-bc5f-70fd8dd8e537",
+      "status": "failed",
+      "stage": "dataset",
+      "reason": null,
+      "failure_layer": "db_execution",
+      "failure_category": "database_execution",
+      "model_call_count": 0,
+      "cache_hit": null,
+      "idempotency_replay": true,
+      "api_protocol_error": null,
+      "api_response_bytes": 939,
+      "planner_total_calls": 1
+    },
+    "after_database_recovery": {
+      "http_status": 200,
+      "run_id": "7d5189a7-9e3e-4fa1-9755-475964afa293",
+      "status": "answered",
+      "stage": null,
+      "reason": null,
+      "failure_layer": null,
+      "failure_category": null,
+      "model_call_count": 0,
+      "cache_hit": true,
+      "idempotency_replay": false,
+      "api_protocol_error": null,
+      "api_response_bytes": 3117,
+      "planner_total_calls": 1,
+      "direct_db_probe_http_status": 200,
+      "direct_db_probe_status": "connected",
+      "pool_stats_http_status": 200,
+      "pool_stats_before_analysis": {
+        "pool_min": 1,
+        "pool_max": 8,
+        "pool_size": 1,
+        "pool_available": 0,
+        "requests_waiting": 0
+      },
+      "pool_stats_after_analysis": {
+        "connections_num": 1,
+        "connections_ms": 4,
+        "requests_num": 2,
+        "usage_ms": 12,
+        "pool_min": 1,
+        "pool_max": 8,
+        "pool_size": 1,
+        "pool_available": 1,
+        "requests_waiting": 0
+      }
+    }
+  },
+  "compose_cleanup": true,
+  "cleanup_verification": {
+    "container_check": "passed",
+    "container_count": 0,
+    "network_check": "passed",
+    "network_count": 0,
+    "volumes_deleted": false,
+    "empty": true
+  },
+  "elapsed_seconds": 8.27
+}

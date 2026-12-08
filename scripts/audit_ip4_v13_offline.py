@@ -25,6 +25,7 @@ DATABASE = ROOT / "data/insightpilot-ip4-v13.sqlite"
 BASELINE = ROOT / "reports/ip4-v13-rule-baseline.json"
 OLD_LOCK = ROOT / "reports/ip4-v13-model-preregistration.json"
 LEDGER = ROOT / "reports/model-experiment-cost-ledger.json"
+PRIOR_COST_AUDIT = ROOT / "reports/cost-audit-v9.json"
 
 PINNED_PATHS = {
     "scorer_sha256": "insightpilot/enterprise_evaluate.py",
@@ -112,6 +113,16 @@ def build_preflight(ablation: dict, ablation_path: Path | None = None) -> dict:
     old_lock = json.loads(OLD_LOCK.read_text(encoding="utf-8"))
     ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
     reservation = ledger["ip4_v13_reservation"]
+    prior_cost_audit = json.loads(PRIOR_COST_AUDIT.read_text(encoding="utf-8"))
+    authorized_cap_increase_since_audit = (
+        float(ledger.get("authorized_cap_increase_usd", 0.0))
+        - float(prior_cost_audit.get("authorized_cap_increase_usd", 0.0))
+    )
+    cap_reconciles = (
+        authorized_cap_increase_since_audit >= 0
+        and abs(float(ledger["cap_usd"]) - float(prior_cost_audit["new_cap_usd"])
+                - authorized_cap_increase_since_audit) <= 1e-8
+    )
     cases = jsonl(BLIND)
     gold = jsonl(GOLD)
 
@@ -143,7 +154,7 @@ def build_preflight(ablation: dict, ablation_path: Path | None = None) -> dict:
         baseline.get("model_calls") == 0,
         "rule_ablation_matches_data_and_has_zero_calls": ablation.get("data_fingerprint") == actual_fingerprint and
         ablation.get("model_calls") == 0 and ablation.get("verifier_invocations") == 0,
-        "ledger_global_cap_is_five_usd": ledger.get("cap_usd") == 5.0,
+        "ledger_cap_reconciles_to_authorized_changes": cap_reconciles,
         "existing_reservation_covers_current_and_unknown_history":
         reservation.get("status") == "reserved" and
         reservation.get("blind_sha256") == sha(BLIND) and

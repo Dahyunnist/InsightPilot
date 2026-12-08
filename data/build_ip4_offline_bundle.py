@@ -24,6 +24,12 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _sha256_jsonl(path: Path) -> str:
+    """Hash JSONL content independent of checkout line-ending conversion."""
+    content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
 def _write_once(path: Path, content: str) -> None:
     if path.exists():
         if path.read_text(encoding="utf-8") != content:
@@ -56,8 +62,8 @@ def _generated_dataset_identity() -> dict:
 def build(output: Path | None = None) -> dict:
     output = output or ROOT / "benchmarks/ip4-offline-prep-v1"
     source_manifest = json.loads(SOURCE_MANIFEST.read_text(encoding="utf-8"))
-    source_blind_hash = _sha256(SOURCE_BLIND)
-    source_gold_hash = _sha256(SOURCE_GOLD)
+    source_blind_hash = _sha256_jsonl(SOURCE_BLIND)
+    source_gold_hash = _sha256_jsonl(SOURCE_GOLD)
     if source_blind_hash != source_manifest["blind_sha256"] or source_gold_hash != source_manifest["gold_sha256"]:
         raise ValueError("Source v13 blind/gold hash differs from its frozen manifest")
 

@@ -17,7 +17,7 @@ import uvicorn
 from .agent import InsightPilot, build_core
 from .auth import BearerScopeMiddleware
 from .config import load_settings
-from .metrics import METRICS, catalog_document, required_access_scopes
+from .metrics import catalog_document, required_access_scopes
 
 
 async def bridge_sdk_cancellation(cancel_requested, cancel_event: Event) -> None:
@@ -59,7 +59,7 @@ def build_mcp_server(core: InsightPilot, contract_path: Path | None = None,
     @server.resource("metrics://refund-catalog")
     def refund_metric_catalog() -> str:
         """Versioned metric definitions available to the analyzer."""
-        return json.dumps(catalog_document(), ensure_ascii=False, indent=2)
+        return json.dumps(catalog_document(core.semantic_model), ensure_ascii=False, indent=2)
 
     @server.resource("docs://product-contract")
     def product_contract() -> str:

@@ -14,7 +14,7 @@ from typing import Any
 from contextlib import contextmanager
 
 
-_JSONL_EVENTS = frozenset({"analysis.started", "analysis.completed", "analysis.failed"})
+_JSONL_EVENTS = frozenset({"analysis.started", "analysis.completed", "analysis.failed", "analysis.audit"})
 _TRACE_STAGES = frozenset({"preflight", "planning", "dataset", "compilation", "query",
                            "verification", "answer", "unknown"})
 _TRACE_STATUSES = frozenset({"answered", "clarify", "refused", "failed", "cancelled", "error"})
@@ -40,7 +40,10 @@ def _trace_ids(run_id: str | None) -> tuple[str | None, str | None]:
 
 
 def write_jsonl_trace(event: str, *, run_id: str, stage: str | None = None,
-                      status: str | None = None, failure_category: str | None = None) -> bool:
+                      status: str | None = None, failure_category: str | None = None,
+                      user_role: str | None = None, matched_metric: str | None = None,
+                      compiled_sql_hash: str | None = None, cache_hit: bool | None = None,
+                      row_count: int | None = None, latency_ms: float | None = None) -> bool:
     """Append fixed-schema trace metadata; never serialize prompts, SQL, or results."""
     path = os.environ.get("INSIGHTPILOT_TRACE_JSONL")
     if not path or event not in _JSONL_EVENTS:
@@ -62,6 +65,17 @@ def write_jsonl_trace(event: str, *, run_id: str, stage: str | None = None,
         "failure_category": failure_category if failure_category in _TRACE_FAILURES else (
             "other" if failure_category else None),
     }
+    if event == "analysis.audit":
+        record.update({
+            "user_role": user_role if user_role in {"tenant_scoped", "local"} else None,
+            "matched_metric": matched_metric if isinstance(matched_metric, str) and
+                len(matched_metric) <= 80 and matched_metric.replace("_", "").isalnum() else None,
+            "compiled_sql_hash": compiled_sql_hash if isinstance(compiled_sql_hash, str) and
+                len(compiled_sql_hash) == 64 and all(char in "0123456789abcdef" for char in compiled_sql_hash) else None,
+            "cache_hit": cache_hit if isinstance(cache_hit, bool) else None,
+            "row_count": row_count if isinstance(row_count, int) and row_count >= 0 else None,
+            "latency_ms": latency_ms if isinstance(latency_ms, (int, float)) and latency_ms >= 0 else None,
+        })
     try:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)

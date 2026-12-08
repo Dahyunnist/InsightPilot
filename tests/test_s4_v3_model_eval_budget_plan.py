@@ -22,7 +22,7 @@ class S4V3ModelBudgetPlanTests(unittest.TestCase):
         self.assertEqual(preflight["actual_requests"], 0)
         self.assertEqual(preflight["provider_balance"], "not_checked")
         self.assertEqual(preflight["ledger_freshness"], "unknown_timestamp_not_verified_for_execution")
-        self.assertIn("S4 v3 的 30 题是 RulePlanner 安全/预算边界集", readme)
+        self.assertIn("S4 v3 是独立 30 题安全/预算边界集", readme)
         self.assertIn("开启检索 21/22，关闭检索 10/22，42 次请求", readme)
         self.assertIn("不能把这 22 题当作 S4 v3 的前 22 题", readme)
         self.assertIn("最多 16 次", readme)
