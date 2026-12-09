@@ -84,6 +84,28 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertNotIn("postgresql://", serialized.lower())
         self.assertNotIn("password", serialized.lower())
 
+    def test_20261209_inventory_yaml_sql_parity_binds_current_model_and_cleanup(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09.json")
+                            .read_text(encoding="utf-8"))
+        cleanup = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09.cleanup.json")
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "passed")
+        self.assertTrue(report["synthetic_only"])
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(report["metric"]["id"], "inventory_turnover")
+        self.assertEqual(report["source_git_sha"], "6269a8ddf90fc81b0a7d43f0c28008340ec7ff63")
+        self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
+            (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
+        self.assertEqual(report["implementation_sha256"]["sql_compiler"], hashlib.sha256(
+            (root / "insightpilot/sql.py").read_bytes()).hexdigest())
+        self.assertTrue(all(row["strict_equal"] for row in report["parity"].values()))
+        self.assertEqual(report["tenant_rls"]["status"], "passed")
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+
     def test_verifier_imports_project_from_an_external_working_directory(self):
         root = Path(__file__).resolve().parents[1]
         script = root / "scripts/verify_ip1_sqlite_postgres_parity.py"
