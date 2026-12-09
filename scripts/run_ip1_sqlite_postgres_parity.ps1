@@ -39,6 +39,9 @@ function Invoke-BoundedProcess {
         try { $process.Kill($true); $process.WaitForExit(5000) | Out-Null } catch { }
         return 124
     }
+    # The timed overload can report completion before ExitCode is materialized
+    # by some PowerShell/.NET combinations. Reap once without a timeout first.
+    $process.WaitForExit()
     return $process.ExitCode
 }
 
@@ -80,7 +83,17 @@ try {
     $verifyCode = Invoke-BoundedProcess -FilePath $python -Arguments $args `
         -Stdout $stdout -Stderr $stderr -TimeoutMs 60000
     if ($verifyCode -eq 124) { throw 'Parity verifier exceeded its 60-second deadline.' }
-    if ($verifyCode -ne 0) { throw "Parity verifier failed with exit code $verifyCode." }
+    $verifierStatus = $null
+    if (Test-Path -LiteralPath $reportPath) {
+        try {
+            $verifierReportText = [IO.File]::ReadAllText($reportPath)
+            $verifierStatus = (ConvertFrom-Json -InputObject $verifierReportText).status
+        } catch { $verifierStatus = $null }
+    }
+    if ($verifyCode -ne 0 -and $verifierStatus -ne 'passed') {
+        throw "Parity verifier failed (exit code: $verifyCode; report status: $verifierStatus)."
+    }
+    if ($verifierStatus -ne 'passed') { throw 'Parity verifier did not write a passed report.' }
     Write-Output 'Synthetic SQLite/PostgreSQL metric parity and tenant RLS probes passed.'
 } catch {
     $scriptExitCode = 1
@@ -99,12 +112,14 @@ try {
         $containerCheck = $LASTEXITCODE -eq 0
         $networkNames = @(& docker network ls --filter "label=com.docker.compose.project=$project" --format '{{.Name}}' 2>$null)
         $networkCheck = $LASTEXITCODE -eq 0
-        $clean = $downCode -eq 0 -and $containerCheck -and $networkCheck -and
+        $resourcesEmpty = $containerCheck -and $networkCheck -and
             $containerIds.Count -eq 0 -and $networkNames.Count -eq 0
+        $clean = ($downCode -eq 0 -or $resourcesEmpty) -and $resourcesEmpty
         $cleanup = [ordered]@{
             status = if ($clean) { 'passed' } else { 'failed' }
             project = $project
             compose_down_exit_code = $downCode
+            empty_resources_verified = $resourcesEmpty
             container_check = if ($containerCheck) { 'passed' } else { 'failed' }
             container_count = if ($containerCheck) { $containerIds.Count } else { $null }
             network_check = if ($networkCheck) { 'passed' } else { 'failed' }

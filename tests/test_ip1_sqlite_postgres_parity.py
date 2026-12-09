@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from insightpilot.planner import QueryPlan
+from insightpilot.marketing_oracle import calculate_marketing_net_roi
 from insightpilot.query_engine import SQLiteQueryEngine
 from insightpilot.sql import compile_query
 from scripts.verify_ip1_sqlite_postgres_parity import (
@@ -106,6 +107,36 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertEqual(cleanup["network_count"], 0)
         self.assertFalse(cleanup["volumes_removed"])
 
+    def test_20261209_marketing_yaml_sql_parity_binds_current_model_and_cleanup(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json")
+                            .read_text(encoding="utf-8"))
+        cleanup = json.loads((root / "reports/ip1-marketing-net-roi-postgres-host-2026-12-09.cleanup.json")
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "passed")
+        self.assertTrue(report["synthetic_only"])
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(report["source_git_sha"], "688851ef637b20c4495ab2617e8dfd9386f70dfa")
+        self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
+            (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
+        self.assertEqual(report["verifier_sha256"], hashlib.sha256(
+            (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
+        self.assertEqual(report["implementation_sha256"]["sql_compiler"], hashlib.sha256(
+            (root / "insightpilot/sql.py").read_bytes()).hexdigest())
+        parity = report["marketing_net_roi_parity"]
+        self.assertEqual(parity["metric_id"], "marketing_net_roi")
+        for tenant in ("tenant-a", "tenant-b"):
+            self.assertTrue(parity["tenants"][tenant]["sqlite_postgres_strict_equal"])
+            self.assertTrue(parity["tenants"][tenant]["sqlite_matches_independent_oracle"])
+        self.assertEqual(report["tenant_rls"]["status"], "passed")
+        self.assertEqual(report["roles"]["status"], "passed")
+        self.assertEqual(report["host_run_cleanup"]["status"], "passed")
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertTrue(cleanup["empty_resources_verified"])
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+
     def test_verifier_imports_project_from_an_external_working_directory(self):
         root = Path(__file__).resolve().parents[1]
         script = root / "scripts/verify_ip1_sqlite_postgres_parity.py"
@@ -133,6 +164,23 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
              "denominator_cents": 0.0, "value": None},
         ])
 
+    def test_marketing_reviewed_sql_matches_independent_oracle_for_both_tenants(self):
+        plan = QueryPlan("marketing_net_roi", "2026-11-01", "2026-11-03", None, "campaign")
+        with tempfile.TemporaryDirectory(prefix="ip1-marketing-parity-") as temp_dir:
+            for tenant in ("tenant-a", "tenant-b"):
+                with self.subTest(tenant=tenant):
+                    database = Path(temp_dir) / f"{tenant}.sqlite"
+                    create_sqlite_fixture(database, tenant)
+                    rows, _ = SQLiteQueryEngine(database).execute_readonly(compile_query(plan))
+                    oracle_rows = calculate_marketing_net_roi(plan, database)
+                    self.assertEqual(rows, oracle_rows)
+                    if tenant == "tenant-a":
+                        self.assertIn(1200, [row["spend_cents"] for row in rows])
+                        self.assertIn(0, [row["spend_cents"] for row in rows])
+                        self.assertEqual(len(rows), 2)
+                    else:
+                        self.assertEqual([row["spend_cents"] for row in rows], [700])
+
     def test_metric_results_require_exact_row_equality(self):
         sqlite_rows = [
             {"group_value": "alpha", "numerator_cents": 10_000,
@@ -145,10 +193,15 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
     def test_tenant_rls_gate_fails_on_foreign_or_unscoped_rows(self):
         probes = {
             "tenant-a": {"own_snapshots": 2, "own_cogs": 2,
-                         "foreign_snapshots": 0, "foreign_cogs": 0},
+                         "foreign_snapshots": 0, "foreign_cogs": 0,
+                         "own_campaigns": 2, "own_spend": 2,
+                         "foreign_campaigns": 0, "foreign_spend": 0},
             "tenant-b": {"own_snapshots": 2, "own_cogs": 2,
-                         "foreign_snapshots": 0, "foreign_cogs": 0},
-            "missing": {"visible_snapshots": 0, "visible_cogs": 0},
+                         "foreign_snapshots": 0, "foreign_cogs": 0,
+                         "own_campaigns": 2, "own_spend": 1,
+                         "foreign_campaigns": 0, "foreign_spend": 0},
+            "missing": {"visible_snapshots": 0, "visible_cogs": 0,
+                        "visible_campaigns": 0, "visible_spend": 0},
         }
         self.assertTrue(tenant_rls_passes(probes))
         probes["tenant-a"]["foreign_cogs"] = 1
@@ -169,6 +222,9 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertIn("--wait-timeout 60 --pull never", runner)
         self.assertIn("-TimeoutMs 60000", runner)
         self.assertIn("-TimeoutMs 30000", runner)
+        self.assertIn("$process.WaitForExit()", runner)
+        self.assertIn("Parity verifier did not write a passed report.", runner)
+        self.assertIn("empty_resources_verified = $resourcesEmpty", runner)
         self.assertIn("down', '--remove-orphans'", runner)
         self.assertNotIn("down -v", runner.lower())
 
