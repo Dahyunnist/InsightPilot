@@ -44,7 +44,7 @@ API 绑定 `127.0.0.1:8000`，提供 `POST /analysis`、`GET /runs/{id}`、`POST
 
 运行记录持久化到 `data/insightpilot-runs.sqlite`，保留 90 天，可用 `INSIGHTPILOT_RUN_RETENTION_DAYS` 调整。记录保存问题哈希、常见手机号/邮箱/身份证的脱敏文本，以及结果中的指标版本、SQL、参数、数据版本和复核证据；不保存原始问题。重启时未完成任务标记为 `interrupted`。进程内并发默认上限 8，SQL 执行可取消；模型 HTTP 请求只受 `LLM_TIMEOUT_SECONDS` 限制，取消会在模型返回后生效。
 
-2026-12-09 用户在 Linux 容器、`--network none` 下运行 `tests.test_s6_runtime`，14 tests 在 1.507 秒内通过，含 marketing scope API 测试。证据绑定 checkout `a96a15e`、镜像 `insightpilot-ip3-compose-api-probe:latest`（digest `sha256:87b8a70ce79171b0641fc69dead4f04d0e65a6f76143d7968361d8fc35b756de`）；完整命令见 [S6 学习记录](docs/learning/stage-S6.md)。测试使用合成 SQLite 与进程内 TestClient，不是宿主 TCP、PostgreSQL 或生产认证验收。Windows Python 3.14.5 的 TestClient 运行仍卡在 Proactor `socketpair` 初始化；最小 asyncio 复现相同阻塞。
+2026-12-09 Codex 宿主在 Linux 容器、`--network none` 下复验 `tests.test_s6_runtime`，14 tests 在 1.507 秒内通过，含 marketing scope API 测试。证据绑定 checkout `a96a15e`、镜像 `insightpilot-ip3-compose-api-probe:latest`（digest `sha256:87b8a70ce79171b0641fc69dead4f04d0e65a6f76143d7968361d8fc35b756de`）；完整命令见 [S6 学习记录](docs/learning/stage-S6.md)。测试使用合成 SQLite 与进程内 TestClient，不是宿主 TCP、PostgreSQL 或生产认证验收。Windows Python 3.14.5 的 TestClient 运行仍卡在 Proactor `socketpair` 初始化；最小 asyncio 复现相同阻塞。
 
 API 与 MCP 服务需在两个终端分别启动：
 
