@@ -44,6 +44,8 @@ API 绑定 `127.0.0.1:8000`，提供 `POST /analysis`、`GET /runs/{id}`、`POST
 
 运行记录持久化到 `data/insightpilot-runs.sqlite`，保留 90 天，可用 `INSIGHTPILOT_RUN_RETENTION_DAYS` 调整。记录保存问题哈希、常见手机号/邮箱/身份证的脱敏文本，以及结果中的指标版本、SQL、参数、数据版本和复核证据；不保存原始问题。重启时未完成任务标记为 `interrupted`。进程内并发默认上限 8，SQL 执行可取消；模型 HTTP 请求只受 `LLM_TIMEOUT_SECONDS` 限制，取消会在模型返回后生效。
 
+2026-12-09 用户在现有 Linux 镜像、`--network none` 下回报 `python -m unittest tests.test_s6_runtime -v` 为 14 tests OK（1.507 秒），包含 marketing scope API 测试；测试用合成 SQLite 与进程内 TestClient，不是宿主 TCP 或 PostgreSQL 验收。Windows Python 3.14.5 的 TestClient 运行卡在 Proactor `socketpair` 初始化，最小 asyncio 复现相同阻塞。用户回报未包含镜像 digest、完整 mount 参数或 checkout SHA；该结果不证明生产认证或外部服务行为。详见 [S6 学习记录](docs/learning/stage-S6.md)。
+
 API 与 MCP 服务需在两个终端分别启动：
 
 ```text

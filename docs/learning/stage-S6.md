@@ -92,3 +92,9 @@ API 增加 `Idempotency-Key`、每分钟请求上限、固定 worker 池和请�
 ```
 
 新增测试覆盖幂等重放/冲突、速率限制、504 后合作式取消与 worker 回收。PostgreSQL 连接池、Compose/OTel 部署及真实数据库中断/跨租户验收仍未完成；不得把 SQLite 离线结果当作 PostgreSQL 验收。
+
+## 2026-12-09 Linux 容器复验
+
+用户在当前 checkout 的现有 Linux 镜像中运行 `docker run --rm --network none … python -m unittest tests.test_s6_runtime -v`，回报 `Ran 14 tests in 1.507s`、`OK`；包含 `test_api_requires_marketing_scope_for_marketing_roi`。镜像 digest、完整 mount 参数和 checkout SHA 未随回报提供；此处记录为用户宿主结果，未在 Windows 工作树独立复跑。容器使用 `--rm` 退出，镜像和依赖未更改。
+
+Windows 项目 Python 3.14.5 的同一 TestClient 测试仍会卡在 Proactor `socketpair` 初始化；最小 `asyncio.run(asyncio.sleep(0))` 复现相同栈。该限制属于此 Windows 运行环境，不能据此判产品测试失败。Linux 结果只证明该容器中的合成 S6 HTTP 请求/响应语义；`--network none` 下没有外部模型访问，不证明宿主 TCP、PostgreSQL 或生产认证部署。
