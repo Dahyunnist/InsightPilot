@@ -72,19 +72,21 @@ S5 完成。当前适用对象仍为冻结的 S0 契约；更大的场景基准�
 
 SQLite schema 检查现在先验证核心表，再读取 `data_meta.data_version`，并校验该版本可用指标声明的源表与 lineage 字段。这样，缺少当前数据版本所需的可选表会在引擎创建时失败；旧 S0 fixture 不会被更高版本指标的表要求误伤。PostgreSQL 校验采用同一版本选择规则，fake catalog 用例覆盖有效目录、缺失活动 lineage 字段、非活动可选表。2026-12-07 又通过隔离宿主 PostgreSQL 服务中断/恢复验收；真实服务验证范围和端到端限制见下文。
 
-声明式 SQLite 聚合 oracle 以只读字段投影独立读取各表，再用 Python 实现已批准的 inner/left JOIN、筛选、分组与聚合，不复用结果 SQL。临时 synthetic fixture 覆盖有匹配与无匹配行。PostgreSQL adapter fake 测试确认同一 JOIN 编译结果经 SQLGlot 转成 psycopg 占位符，并绑定值、只读角色与 tenant scope；此处只证明 adapter 编译/参数合同。`verification._verify_declarative_aggregate()` 当前明确在 `backend_name != "sqlite"` 时返回 `declarative_oracle_unsupported`，所以 Agent 会失败关闭，PostgreSQL JOIN 不是端到端支持。2026-12-07 定向回归命令：`python -m pytest tests/test_semantic_model_config.py tests/test_query_engine.py tests/test_query_engine_contract.py tests/test_s5_semantics.py tests/test_s4_v3_e2e_contract.py tests/test_ip3_postgres_fixture.py tests/test_ip3_postgres_outage_runner.py -q --tb=short`，在本地 dummy LLM 环境下为 73 passed、54 subtests passed；另有隔离宿主 PostgreSQL 故障/恢复报告。结果不证明生产部署、大表 oracle 性能或 PostgreSQL JOIN 端到端支持。
+声明式 SQLite 聚合 oracle 以只读字段投影独立读取各表，再用 Python 实现已批准的 inner/left JOIN、筛选、分组与聚合，不复用结果 SQL。`refund_amount_by_status` 的 PostgreSQL adapter 与同身份 SQLite 参考结果在 2026-12-09 宿主验收中完成跨后端比较；身份未验证时，`verification._verify_declarative_aggregate()` 仍 fail closed。PostgreSQL fake adapter 测试只证明编译、参数绑定、只读角色与 tenant scope，不替代宿主结果证据。较早回归和限制见下方历史记录；这些证据不证明生产部署或大表 oracle 性能。
 
 ## 2026-12-07 语义配置、缓存与审计复核
 
-语义模型加载器现在拒绝未知顶层、指标和维度字段；指标 lineage 必须位于 SQL 字段 allowlist。数据库 schema 按 `data_version` 校验活动指标及其源表字段；PostgreSQL adapter 有模拟连接测试，真实服务的窄范围故障/恢复验收见本节 2026-12-07 记录。未知配置保持 fail closed；PostgreSQL JOIN 结果仍因独立 oracle 缺失而 fail closed。
+语义模型加载器现在拒绝未知顶层、指标和维度字段；指标 lineage 必须位于 SQL 字段 allowlist。数据库 schema 按 `data_version` 校验活动指标及其源表字段；PostgreSQL adapter 有模拟连接测试。2026-12-07 当时尚无 PostgreSQL JOIN 宿主结果 oracle；后续 2026-12-09 的窄范围验收已补 `refund_amount_by_status`，见下文。未知配置仍 fail closed。
 
-2026-12-07 隔离宿主 PostgreSQL 故障矩阵通过，报告见 `reports/ip3-postgres-service-outage-2026-12-07.json`。它验证服务启动 schema、真实只读查询、连接池恢复、数据库服务级故障期间失败持久化/幂等重放及恢复后的缓存命中；固定 planner，无外部模型调用。首次运行找出 IP-3 fixture 漏 `campaigns` schema 与 Compose 漏挂语义配置，已修复；另将恢复后的 planner 预期改为缓存命中时不重复规划。该证据不覆盖 PostgreSQL JOIN 的独立结果 oracle，JOIN 仍 fail closed。
+2026-12-07 隔离宿主 PostgreSQL 故障矩阵通过，报告见 `reports/ip3-postgres-service-outage-2026-12-07.json`。它验证服务启动 schema、真实只读查询、连接池恢复、数据库服务级故障期间失败持久化/幂等重放及恢复后的缓存命中；固定 planner，无外部模型调用。首次运行找出 IP-3 fixture 漏 `campaigns` schema 与 Compose 漏挂语义配置，已修复；另将恢复后的 planner 预期改为缓存命中时不重复规划。该报告本身不覆盖 JOIN oracle；后续独立验收见 2026-12-09 报告。
 
 `SemanticPlanCache` 的键包含规范化问题、tenant、permission scope、授权地区、数据版本/指纹和 catalog 版本；TTL 与最大条目数均有确定性边界测试。每次命中仍经过权限、编译和只读执行路径。JSONL 审计仅输出固定状态字段、SQL 哈希、缓存命中、行数和耗时，不记录问题、SQL 或结果正文。
 
 ## 2026-12-09 营销指标 PostgreSQL parity
 
-`marketing_net_roi` 的审阅静态 SQL 已在两个独立合成租户上完成 SQLite/PostgreSQL 严格结果对照，并匹配独立 Python oracle；租户 RLS、无租户上下文、只读角色和容器/网络清理均通过，临时卷保留。0 模型调用。证据绑定 verifier 与 SQL compiler 哈希，来源提交 `688851ef637b20c4495ab2617e8dfd9386f70dfa`；汇总与清理记录见 [营销 ROI parity 报告](../../reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json) 和 [清理报告](../../reports/ip1-marketing-net-roi-postgres-host-2026-12-09.cleanup.json)。这只验收该静态 SQL 指标及小型合成 fixture；通用声明式 PostgreSQL JOIN 的独立 oracle 仍未实现并保持 fail closed。该结果不证明生产数据、性能或泛化。
+`refund_amount_by_status` 是 YAML `kind: aggregate` 模板，含 `refunds`→`orders` JOIN，不走 reviewed SQL。宿主报告显示两个合成租户的 SQLite、PostgreSQL 与独立 Python oracle 严格相等；源 SHA 为 `6269a8ddf90fc81b0a7d43f0c28008340ec7ff63`，语义模型、SQL compiler、schema validator 与 SQL policy 哈希仍匹配当前文件。报告和清理记录见 [声明式 JOIN parity](../../reports/ip1-semantic-join-postgres-host-2026-12-09.json) 与 [清理证明](../../reports/ip1-semantic-join-postgres-host-2026-12-09.cleanup.json)。后续扩展了 parity verifier：现在增加 orders/refunds 跨租户及缺 tenant context 的显式 RLS 探针，并有离线 fail-closed 测试；此新版 verifier 尚未在 PostgreSQL 宿主重跑，旧报告不证明新增探针。清理报告显示旧 run 容器/网络为 0、未删卷。小型合成样本不证明生产数据或性能。
+
+同日 `marketing_net_roi` 审阅静态 SQL 也在两个合成租户完成 SQLite/PostgreSQL 与独立 Python oracle 对照，RLS、只读角色和清理通过，0 模型调用。见 [营销 ROI parity 报告](../../reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json) 和 [清理报告](../../reports/ip1-marketing-net-roi-postgres-host-2026-12-09.cleanup.json)。该 SQL 不属于 YAML aggregate JOIN 证据。
 
 S4 语义缓存 r4 在 50,000 单固定合成数据库上运行 30 题冷/热共 60 次，RulePlanner 与独立 oracle 均为 30/30；模型调用为 0。报告及首条审计 metadata 绑定 evaluator 源码 SHA、语义 YAML SHA、数据指纹和审计 SHA；冷/热 P95 为 27.888/20.323 ms，热态 15/15 个已回答样本命中缓存。报告合同与配置一致性回归通过；这些数据只证明本机合成规则路径，不证明模型成本节省、模型延迟或生产 SLA。报告见 [S4 r4 聚合结果](../../reports/s4-v3-semantic-cache-2026-12-07-r4.json)。
 

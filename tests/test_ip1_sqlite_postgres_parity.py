@@ -107,7 +107,42 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertEqual(cleanup["network_count"], 0)
         self.assertFalse(cleanup["volumes_removed"])
 
-    def test_20261209_marketing_yaml_sql_parity_binds_current_model_and_cleanup(self):
+    def test_20261209_declarative_join_postgres_report_matches_independent_oracle(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09.json")
+                            .read_text(encoding="utf-8"))
+        cleanup = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09.cleanup.json")
+                             .read_text(encoding="utf-8"))
+        model = json.loads((root / "config/semantic_model.yaml").read_text(encoding="utf-8"))
+        metric_id = report["declarative_join_parity"]["metric_id"]
+        template = model["query_templates"][metric_id]
+        self.assertEqual(report["status"], "passed")
+        self.assertTrue(report["synthetic_only"])
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(report["source_git_sha"], "6269a8ddf90fc81b0a7d43f0c28008340ec7ff63")
+        self.assertTrue(report["source_worktree_dirty"])
+        self.assertEqual(report["verifier_sha256"],
+                         "718e45546943893b85fcc166cf1cf545205fd4053d0c2b37b0e4d5227a0329f1")
+        self.assertNotEqual(report["verifier_sha256"], hashlib.sha256(
+            (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
+        self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
+            (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
+        self.assertEqual(report["implementation_sha256"]["sql_compiler"], hashlib.sha256(
+            (root / "insightpilot/sql.py").read_bytes()).hexdigest())
+        self.assertEqual(template["kind"], "aggregate")
+        self.assertTrue(template["joins"])
+        self.assertTrue(report["declarative_join_parity"]["sql_contains_approved_join"])
+        for tenant in ("tenant-a", "tenant-b"):
+            parity = report["declarative_join_parity"]["tenants"][tenant]
+            self.assertTrue(parity["strict_equal_to_independent_oracle"])
+            self.assertEqual(parity["postgres_rows"], parity["oracle_rows"])
+        self.assertEqual(report["tenant_rls"]["status"], "passed")
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+
+    def test_20261209_marketing_yaml_sql_parity_binds_run_time_sources_and_cleanup(self):
         root = Path(__file__).resolve().parents[1]
         report = json.loads((root / "reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json")
                             .read_text(encoding="utf-8"))
@@ -117,9 +152,12 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertTrue(report["synthetic_only"])
         self.assertEqual(report["model_calls"], 0)
         self.assertEqual(report["source_git_sha"], "688851ef637b20c4495ab2617e8dfd9386f70dfa")
+        self.assertTrue(report["source_worktree_dirty"])
         self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
             (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
-        self.assertEqual(report["verifier_sha256"], hashlib.sha256(
+        self.assertEqual(report["verifier_sha256"],
+                         "c696c5ab3ad280d88ebfa02fe36b4d240b1fc623b4cf55484291bf6a3c59684e")
+        self.assertNotEqual(report["verifier_sha256"], hashlib.sha256(
             (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
         self.assertEqual(report["implementation_sha256"]["sql_compiler"], hashlib.sha256(
             (root / "insightpilot/sql.py").read_bytes()).hexdigest())
@@ -194,13 +232,18 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         probes = {
             "tenant-a": {"own_snapshots": 2, "own_cogs": 2,
                          "foreign_snapshots": 0, "foreign_cogs": 0,
+                         "own_orders": 3, "own_refunds": 2,
+                         "foreign_orders": 0, "foreign_refunds": 0,
                          "own_campaigns": 2, "own_spend": 2,
                          "foreign_campaigns": 0, "foreign_spend": 0},
             "tenant-b": {"own_snapshots": 2, "own_cogs": 2,
                          "foreign_snapshots": 0, "foreign_cogs": 0,
+                         "own_orders": 2, "own_refunds": 1,
+                         "foreign_orders": 0, "foreign_refunds": 0,
                          "own_campaigns": 2, "own_spend": 1,
                          "foreign_campaigns": 0, "foreign_spend": 0},
             "missing": {"visible_snapshots": 0, "visible_cogs": 0,
+                        "visible_orders": 0, "visible_refunds": 0,
                         "visible_campaigns": 0, "visible_spend": 0},
         }
         self.assertTrue(tenant_rls_passes(probes))
@@ -208,6 +251,12 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertFalse(tenant_rls_passes(probes))
         probes["tenant-a"]["foreign_cogs"] = 0
         probes["missing"]["visible_snapshots"] = 1
+        self.assertFalse(tenant_rls_passes(probes))
+        probes["missing"]["visible_snapshots"] = 0
+        probes["tenant-b"]["foreign_refunds"] = 1
+        self.assertFalse(tenant_rls_passes(probes))
+        probes["tenant-b"]["foreign_refunds"] = 0
+        probes["missing"]["visible_refunds"] = 1
         self.assertFalse(tenant_rls_passes(probes))
 
     def test_dedicated_runner_is_local_bounded_and_never_removes_volumes(self):

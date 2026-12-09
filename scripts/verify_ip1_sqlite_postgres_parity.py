@@ -116,12 +116,17 @@ def tenant_rls_passes(probes: dict) -> bool:
             return False
         if row.get("foreign_snapshots") != 0 or row.get("foreign_cogs") != 0:
             return False
+        if row.get("own_orders", 0) <= 0 or row.get("own_refunds", 0) <= 0:
+            return False
+        if row.get("foreign_orders") != 0 or row.get("foreign_refunds") != 0:
+            return False
         if row.get("own_campaigns", 0) <= 0 or row.get("own_spend", 0) <= 0:
             return False
         if row.get("foreign_campaigns") != 0 or row.get("foreign_spend") != 0:
             return False
     missing = probes["missing"]
     return (missing.get("visible_snapshots") == 0 and missing.get("visible_cogs") == 0
+            and missing.get("visible_orders") == 0 and missing.get("visible_refunds") == 0
             and missing.get("visible_campaigns") == 0 and missing.get("visible_spend") == 0)
 
 
@@ -346,12 +351,20 @@ def collect_rls_probes(app_dsn: str) -> dict:
                 own_cogs = connection.execute(
                     "SELECT count(*) FROM public.inventory_cogs_events WHERE tenant_id=%s",
                     (tenant,)).fetchone()[0]
+                own_orders = connection.execute(
+                    "SELECT count(*) FROM public.orders WHERE tenant_id=%s", (tenant,)).fetchone()[0]
+                own_refunds = connection.execute(
+                    "SELECT count(*) FROM public.refunds WHERE tenant_id=%s", (tenant,)).fetchone()[0]
                 foreign_snapshots = connection.execute(
                     "SELECT count(*) FROM public.inventory_daily_snapshots WHERE tenant_id=%s",
                     (other,)).fetchone()[0]
                 foreign_cogs = connection.execute(
                     "SELECT count(*) FROM public.inventory_cogs_events WHERE tenant_id=%s",
                     (other,)).fetchone()[0]
+                foreign_orders = connection.execute(
+                    "SELECT count(*) FROM public.orders WHERE tenant_id=%s", (other,)).fetchone()[0]
+                foreign_refunds = connection.execute(
+                    "SELECT count(*) FROM public.refunds WHERE tenant_id=%s", (other,)).fetchone()[0]
                 own_campaigns = connection.execute(
                     "SELECT count(*) FROM public.campaigns WHERE tenant_id=%s", (tenant,)).fetchone()[0]
                 foreign_campaigns = connection.execute(
@@ -361,7 +374,9 @@ def collect_rls_probes(app_dsn: str) -> dict:
                 foreign_spend = connection.execute(
                     "SELECT count(*) FROM public.campaign_spend_events WHERE tenant_id=%s", (other,)).fetchone()[0]
         probes[tenant] = {"own_snapshots": own_snapshots, "own_cogs": own_cogs,
+                          "own_orders": own_orders, "own_refunds": own_refunds,
                           "foreign_snapshots": foreign_snapshots, "foreign_cogs": foreign_cogs,
+                          "foreign_orders": foreign_orders, "foreign_refunds": foreign_refunds,
                           "own_campaigns": own_campaigns, "own_spend": own_spend,
                           "foreign_campaigns": foreign_campaigns, "foreign_spend": foreign_spend}
 
@@ -373,9 +388,12 @@ def collect_rls_probes(app_dsn: str) -> dict:
                 "SELECT count(*) FROM public.inventory_daily_snapshots").fetchone()[0]
             visible_cogs = connection.execute(
                 "SELECT count(*) FROM public.inventory_cogs_events").fetchone()[0]
+            visible_orders = connection.execute("SELECT count(*) FROM public.orders").fetchone()[0]
+            visible_refunds = connection.execute("SELECT count(*) FROM public.refunds").fetchone()[0]
             visible_campaigns = connection.execute("SELECT count(*) FROM public.campaigns").fetchone()[0]
             visible_spend = connection.execute("SELECT count(*) FROM public.campaign_spend_events").fetchone()[0]
     probes["missing"] = {"visible_snapshots": visible_snapshots, "visible_cogs": visible_cogs,
+                         "visible_orders": visible_orders, "visible_refunds": visible_refunds,
                          "visible_campaigns": visible_campaigns, "visible_spend": visible_spend}
     return probes
 
