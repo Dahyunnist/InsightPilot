@@ -60,6 +60,21 @@ class SemanticCacheAuditTests(unittest.TestCase):
         })
         self.assertTrue(all(not ({"question", "sql", "rows", "answer", "parameters"} & set(row))
                             for row in audit))
+        audit_events = [row for row in audit if row.get("event") == "analysis.audit"]
+        required_audit_fields = {
+            "trace_id", "user_role", "matched_metric", "compiled_sql_hash",
+            "cache_hit", "row_count", "latency_ms",
+        }
+        self.assertEqual(len(audit_events), 60)
+        for row in audit_events:
+            self.assertTrue(required_audit_fields <= row.keys())
+            self.assertRegex(row["trace_id"], r"^[0-9a-f]{32}$")
+            self.assertIn(row["user_role"], {"tenant_scoped", "local"})
+            self.assertIsInstance(row["cache_hit"], bool)
+            self.assertIs(type(row["row_count"]), int)
+            self.assertGreaterEqual(row["row_count"], 0)
+            self.assertIsInstance(row["latency_ms"], (int, float))
+            self.assertGreaterEqual(row["latency_ms"], 0)
         self.assertEqual(report["model_calls"], 0)
         self.assertEqual(report["observed_model_cost_usd"], 0)
         self.assertEqual(report["case_count_per_pass"], 30)

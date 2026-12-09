@@ -76,7 +76,7 @@ IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数�
 
 2026-12-09 宿主报告验证了 `inventory_turnover` YAML SQL 变体及非 reviewed SQL 的 `refund_amount_by_status` 声明式 JOIN；两个合成 tenant 的 SQLite/PostgreSQL 结果严格匹配独立 Python oracle。JOIN r1 绑定 source SHA `6269a8d`，工作树 dirty。r2 在提交 `144d5ef` 后加入 orders/refunds RLS 负例。r3 修复 PowerShell Docker 前置检查：不再把原生 stderr 重定向到 `$null`，并把 runner SHA 写入报告。r3 绑定 source SHA `144d5ef`、verifier SHA `1fd6d82f9a66145d3c2c42bd4dc041e11d7699c5800b136579826380acb2cb29`；runner SHA 见报告。跨租户和缺 tenant context 的订单/退款可见计数均为 0；JOIN 与独立 oracle 严格相等。随机 Compose 项目清理后容器/网络为 0，未删卷。见 [声明式 JOIN r3 parity](reports/ip1-semantic-join-postgres-host-2026-12-09-r3.json) 和 [清理报告](reports/ip1-semantic-join-postgres-host-2026-12-09-r3.cleanup.json)。另有 `marketing_net_roi` 审阅 SQL parity，见下方报告。结果只适用于微型合成 fixture，不证明完整业务指标、生产数据或性能。2026-12-08 报告绑定迁移前模型哈希，仅留作历史记录。图表单位由指标合同驱动；混合单位结果不生成单值图表。添加配置不能绕过 schema、字段血缘、SQL AST 或结果复核门控。
 
-`SemanticPlanCache` 按规范化问题、租户、scope、授权地区、数据版本/指纹和目录版本隔离，带 TTL 与容量上限。缓存命中仍重新检查权限、编译并执行只读 SQL。可通过 `INSIGHTPILOT_TRACE_JSONL` 输出固定字段审计记录，含指标、SQL 哈希、缓存命中、行数与耗时，不写问题、SQL 原文或结果。
+`SemanticPlanCache` 按规范化问题、租户、scope、授权地区、数据版本/指纹和目录版本隔离，带 TTL 与容量上限。缓存命中仍重新检查权限、编译并执行只读 SQL。可通过 `INSIGHTPILOT_TRACE_JSONL` 输出固定字段审计记录：`trace_id`、受限的 `user_role`、`matched_metric`、`compiled_sql_hash`、`cache_hit`、`row_count`、`latency_ms`；不写问题、SQL 原文或结果。
 
 提交 `3a72914` 后再次运行 PostgreSQL 合成 parity：`inventory_turnover`、`marketing_net_roi` 与 `refund_amount_by_status` 均与对应 SQLite/独立 oracle 严格匹配；orders/refunds RLS、只读角色和隔离清理通过。报告绑定该 source SHA 且 `source_worktree_dirty=true`，不代表干净工作树构建；模型调用为 0，两个合成 tenant，不含性能或生产结论。见 [r4 parity](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.json) 与 [r4 cleanup](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.cleanup.json)。
 

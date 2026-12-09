@@ -80,7 +80,7 @@ SQLite schema 检查现在先验证核心表，再读取 `data_meta.data_version
 
 2026-12-07 隔离宿主 PostgreSQL 故障矩阵通过，报告见 `reports/ip3-postgres-service-outage-2026-12-07.json`。它验证服务启动 schema、真实只读查询、连接池恢复、数据库服务级故障期间失败持久化/幂等重放及恢复后的缓存命中；固定 planner，无外部模型调用。首次运行找出 IP-3 fixture 漏 `campaigns` schema 与 Compose 漏挂语义配置，已修复；另将恢复后的 planner 预期改为缓存命中时不重复规划。该报告本身不覆盖 JOIN oracle；后续独立验收见 2026-12-09 报告。
 
-`SemanticPlanCache` 的键包含规范化问题、tenant、permission scope、授权地区、数据版本/指纹和 catalog 版本；TTL 与最大条目数均有确定性边界测试。每次命中仍经过权限、编译和只读执行路径。JSONL 审计仅输出固定状态字段、SQL 哈希、缓存命中、行数和耗时，不记录问题、SQL 或结果正文。
+`SemanticPlanCache` 的键包含规范化问题、tenant、permission scope、授权地区、数据版本/指纹和 catalog 版本；TTL 与最大条目数均有确定性边界测试。每次命中仍经过权限、编译和只读执行路径。JSONL 审计输出 `trace_id`、受限 `user_role`、`matched_metric`、`compiled_sql_hash`、`cache_hit`、`row_count`、`latency_ms`；不记录问题、SQL 或结果正文。S4 r16 的 60 条审计事件均满足字段与类型合同。
 
 ## 2026-12-09 营销指标 PostgreSQL parity
 
