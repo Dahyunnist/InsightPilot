@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 from .planner import QueryPlan
+from .semantic_model import REVIEWED_QUERY_TEMPLATES, load_semantic_model, validate_semantic_model
+from .sql_policy import validate_sql
 
 
 @dataclass(frozen=True)
 class CompiledQuery:
     sql: str
     params: tuple[str, ...]
+    vm_step_budget: int | None = None
+    max_ast_nodes: int = 500
 
 
 DIMENSIONS = {
@@ -24,116 +28,19 @@ DIMENSIONS = {
 }
 
 
-def compile_query(plan: QueryPlan) -> CompiledQuery:
-    if plan.metric_id == "inventory_turnover":
-        if (plan.dimension not in (None, "inventory_category") or plan.region is not None
-                or len(plan.periods) > 1
-                or plan.periods and plan.periods[0] != (plan.start_date, plan.end_date)):
-            raise ValueError("Inventory turnover supports one local date range and optional category grouping")
-        local_tz = ZoneInfo("Asia/Shanghai")
-        start_local = datetime.combine(datetime.fromisoformat(plan.start_date).date(), time.min, tzinfo=local_tz)
-        end_local = datetime.combine(datetime.fromisoformat(plan.end_date).date(), time.min, tzinfo=local_tz)
-        start_utc = start_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        end_utc = end_local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        dim = plan.dimension == "inventory_category"
-        inventory_select = "i.category AS group_value, " if dim else "'全部' AS group_value, "
-        cogs_group = "e.category" if dim else "group_value"
-        cogs_select = "e.category AS group_value, " if dim else "'全部' AS group_value, "
-        daily_group = "group_value, local_day" if dim else "local_day"
-        sql = f"""WITH daily_inventory AS (
-    SELECT {inventory_select}i.local_date AS local_day,
-           SUM(i.inventory_value_cents) AS inventory_value_cents
-    FROM inventory_daily_snapshots i
-    WHERE i.snapshot_at >= ? AND i.snapshot_at < ?
-    GROUP BY {daily_group}
-), average_inventory AS (
-    SELECT group_value, AVG(inventory_value_cents) AS denominator_cents
-    FROM daily_inventory GROUP BY group_value
-), period_cogs AS (
-    SELECT {cogs_select}SUM(e.cogs_cents) AS numerator_cents
-    FROM inventory_cogs_events e
-    WHERE e.sold_at >= ? AND e.sold_at < ?
-    GROUP BY {cogs_group}
-), groups AS (
-    SELECT group_value FROM average_inventory
-    UNION SELECT group_value FROM period_cogs
-)
-SELECT g.group_value, COALESCE(c.numerator_cents, 0) AS numerator_cents,
-       a.denominator_cents,
-       1.0 * COALESCE(c.numerator_cents, 0) / NULLIF(a.denominator_cents, 0) AS value
-FROM groups g
-LEFT JOIN average_inventory a ON a.group_value = g.group_value
-LEFT JOIN period_cogs c ON c.group_value = g.group_value
-ORDER BY g.group_value LIMIT 100"""
-        return CompiledQuery(sql, (start_utc, end_utc, start_utc, end_utc))
-
-    if plan.metric_id == "marketing_net_roi":
-        if plan.dimension not in (None, "campaign") or plan.region is not None:
-            raise ValueError("Marketing net ROI only supports campaign grouping")
-        filters = ["o.status = 'paid'", "o.ordered_at >= ?", "o.ordered_at < ?"]
-        params = [plan.start_date + "T00:00:00Z", plan.end_date + "T00:00:00Z"]
-        if plan.region:
-            filters.append("o.region = ?")
-            params.append(plan.region)
-        sql = f"""WITH eligible_orders AS (
-    SELECT o.order_id, o.paid_amount_cents
-    FROM orders o WHERE {' AND '.join(filters)}
-), valid_refunds AS (
-    SELECT r.refund_id, r.order_id, r.amount_cents
-    FROM refunds r CROSS JOIN data_meta m
-    WHERE r.status = 'approved' AND m.key = 'snapshot_at'
-      AND r.refunded_at < m.value AND r.recorded_at <= m.value
-), refund_reversals_by_refund AS (
-    SELECT rv.refund_id, SUM(rv.amount_cents) AS reversed_cents
-    FROM refund_reversals rv CROSS JOIN data_meta m
-    WHERE m.key = 'snapshot_at' AND rv.recorded_at <= m.value
-    GROUP BY rv.refund_id
-), net_refunds AS (
-    SELECT r.order_id, SUM(r.amount_cents - COALESCE(rv.reversed_cents, 0)) AS refund_cents
-    FROM valid_refunds r LEFT JOIN refund_reversals_by_refund rv ON rv.refund_id = r.refund_id
-    GROUP BY r.order_id
-), touch_revenue AS (
-    SELECT COALESCE(c.campaign_name, '未归因') AS group_value,
-           SUM((o.paid_amount_cents - COALESCE(r.refund_cents, 0)) *
-               CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS net_revenue_cents
-    FROM eligible_orders o
-    LEFT JOIN net_refunds r ON r.order_id = o.order_id
-    LEFT JOIN campaign_attributions a ON a.order_id = o.order_id
-    LEFT JOIN campaigns c ON c.campaign_id = a.campaign_id
-    GROUP BY COALESCE(c.campaign_name, '未归因')
-), spend_ranked AS (
-    SELECT s.business_event_id, s.revision, s.recorded_at, s.event_id, s.spend_cents,
-           s.event_status, s.campaign_id, ROW_NUMBER() OVER (
-        PARTITION BY s.business_event_id ORDER BY s.revision DESC, s.recorded_at DESC, s.event_id DESC
-    ) AS revision_rank
-    FROM campaign_spend_events s CROSS JOIN data_meta m
-    WHERE m.key = 'snapshot_at' AND s.spent_at >= ? AND s.spent_at < ? AND s.recorded_at <= m.value
-), valid_spend AS (
-    SELECT s.campaign_id, s.spend_cents
-    FROM spend_ranked s WHERE s.revision_rank = 1 AND s.event_status = 'active'
-), spend_totals AS (
-    SELECT c.campaign_name AS group_value, SUM(s.spend_cents) AS spend_cents
-    FROM valid_spend s JOIN campaigns c ON c.campaign_id = s.campaign_id
-    GROUP BY c.campaign_name
-), campaign_keys AS (
-    SELECT group_value FROM touch_revenue UNION SELECT group_value FROM spend_totals
-), combined AS (
-    SELECT k.group_value, COALESCE(r.net_revenue_cents, 0) AS net_revenue_cents,
-           COALESCE(s.spend_cents, 0) AS spend_cents
-    FROM campaign_keys k
-    LEFT JOIN touch_revenue r ON r.group_value = k.group_value
-    LEFT JOIN spend_totals s ON s.group_value = k.group_value
-)
-{("SELECT group_value, net_revenue_cents, spend_cents, "
-  "(net_revenue_cents - spend_cents) * 1.0 / NULLIF(spend_cents, 0) AS value "
-  "FROM combined ORDER BY group_value LIMIT 100") if plan.dimension == "campaign" else
- ("SELECT '全部' AS group_value, SUM(net_revenue_cents) AS net_revenue_cents, "
-  "SUM(spend_cents) AS spend_cents, "
-  "(SUM(net_revenue_cents) - SUM(spend_cents)) * 1.0 / NULLIF(SUM(spend_cents), 0) AS value "
-  "FROM combined LIMIT 1")}"""
-        params.extend([plan.start_date + "T00:00:00Z", plan.end_date + "T00:00:00Z"])
-        return CompiledQuery(sql, tuple(params))
-
+def compile_query(plan: QueryPlan, *, semantic_model: dict | None = None) -> CompiledQuery:
+    model = semantic_model if semantic_model is not None else load_semantic_model()
+    template = model.get("query_templates", {}).get(plan.metric_id)
+    if isinstance(template, dict):
+        if template.get("kind") == "aggregate":
+            return _compile_declarative_query(plan, template, model)
+        if template.get("kind") == "reviewed_sql":
+            return _compile_reviewed_sql_query(plan, template, model)
+        raise ValueError("Unsupported semantic query template kind")
+    template_id = template
+    if template_id not in REVIEWED_QUERY_TEMPLATES:
+        raise ValueError(f"No reviewed SQL template for metric: {plan.metric_id}")
+    plan = replace(plan, metric_id=template_id)
     if plan.metric_id == "approved_refund_campaign_attribution":
         if plan.dimension not in (None, "campaign"):
             raise ValueError("Campaign attribution only supports campaign grouping")
@@ -143,53 +50,36 @@ ORDER BY g.group_value LIMIT 100"""
             filters.append("o.region = ?")
             params.append(plan.region)
         sql = f"""WITH eligible_orders AS MATERIALIZED (
-    SELECT o.order_id
-    FROM orders o WHERE {' AND '.join(filters)}
-), approved_refunds AS (
+    SELECT o.order_id FROM orders o WHERE {' AND '.join(filters)}
+), refunds_by_order AS (
     SELECT r.order_id, SUM(r.amount_cents) AS refund_cents
     FROM eligible_orders e JOIN refunds r ON r.order_id=e.order_id
-    WHERE r.status='approved' GROUP BY r.order_id
-), base AS (
-    SELECT e.order_id, COALESCE(r.refund_cents,0) AS refund_cents
-    FROM eligible_orders e LEFT JOIN approved_refunds r ON r.order_id=e.order_id
+    WHERE r.status='approved'
+    GROUP BY r.order_id
 ), attributed_refunds AS (
-    SELECT b.order_id, b.refund_cents,
+    SELECT r.order_id, r.refund_cents,
            CASE WHEN a.campaign_id IS NULL THEN '未归因' ELSE c.campaign_name END AS group_value,
            CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END AS attribution_weight
-    FROM base b
-    LEFT JOIN campaign_attributions a ON a.order_id=b.order_id
+    FROM refunds_by_order r
+    LEFT JOIN campaign_attributions a ON a.order_id=r.order_id
     LEFT JOIN campaigns c ON c.campaign_id=a.campaign_id
 ), campaign_totals AS (
     SELECT group_value, SUM(refund_cents*attribution_weight) AS numerator_cents
     FROM attributed_refunds GROUP BY group_value
+), campaign_keys AS (
+    SELECT c.campaign_name AS group_value
+    FROM eligible_orders e JOIN campaign_attributions a ON a.order_id=e.order_id
+    JOIN campaigns c ON c.campaign_id=a.campaign_id
+    UNION SELECT '未归因' FROM eligible_orders e
+    WHERE NOT EXISTS (SELECT 1 FROM campaign_attributions a WHERE a.order_id=e.order_id)
+), totals AS (
+    SELECT k.group_value, COALESCE(t.numerator_cents,0) AS numerator_cents
+    FROM campaign_keys k LEFT JOIN campaign_totals t ON t.group_value=k.group_value
 )
 SELECT group_value, numerator_cents, SUM(numerator_cents) OVER () AS denominator_cents,
        1.0*numerator_cents/NULLIF(SUM(numerator_cents) OVER (),0) AS value
-FROM campaign_totals ORDER BY group_value LIMIT 100"""
-        return CompiledQuery(sql, tuple(params))
-
-    if plan.metric_id == "approved_refund_event_amount":
-        start, end = plan.periods[0] if plan.periods else (plan.start_date, plan.end_date)
-        filters = ["r.status = 'approved'", "r.refunded_at >= ?", "r.refunded_at < ?", "o.status = 'paid'"]
-        params = [start + "T00:00:00Z", end + "T00:00:00Z"]
-        if plan.region:
-            filters.append("o.region = ?")
-            params.append(plan.region)
-        if plan.dimension not in (None, "refund_day_utc"):
-            raise ValueError("Event amount only supports UTC refund-day grouping")
-        group_expr = "substr(r.refunded_at, 1, 10)" if plan.dimension == "refund_day_utc" else "'全部'"
-        group_select = "group_value, " if plan.dimension else ""
-        grouped = "GROUP BY group_value" if plan.dimension else ""
-        order_by = "ORDER BY group_value" if plan.dimension else ""
-        sql = f"""SELECT {group_select}SUM(r.amount_cents) AS amount_cents
-FROM refunds r JOIN orders o ON o.order_id = r.order_id
-WHERE {' AND '.join(filters)}
-{grouped}
-{order_by}
-LIMIT 100"""
-        if plan.dimension:
-            sql = sql.replace("SELECT group_value,", f"SELECT {group_expr} AS group_value,")
-        return CompiledQuery(sql, tuple(params))
+FROM totals ORDER BY group_value LIMIT 100"""
+        return CompiledQuery(sql, tuple(params), vm_step_budget=1_000_000)
 
     if plan.metric_id == "refund_amount_by_status":
         start, end = plan.periods[0] if plan.periods else (plan.start_date, plan.end_date)
@@ -299,3 +189,175 @@ LEFT JOIN approved_refunds r ON r.order_id = b.order_id
 {order_by}
 LIMIT 100"""
     return CompiledQuery(sql, tuple(params))
+
+
+def _compile_reviewed_sql_query(plan: QueryPlan, template: dict, model: dict) -> CompiledQuery:
+    """Bind a checked-in read-only SQL variant using only validated plan values."""
+    validate_semantic_model(model)
+    if len(plan.periods) > 1 or plan.periods and plan.periods[0] != (plan.start_date, plan.end_date):
+        raise ValueError("Reviewed SQL templates support one plan date range")
+    if plan.region is not None and not template["allow_region"]:
+        raise ValueError("Region filtering is not supported by reviewed SQL template")
+    selector = plan.dimension or "all"
+    if selector not in template["variants"]:
+        raise ValueError("Dimension is not supported by reviewed SQL template")
+
+    zone = ZoneInfo(template["date_timezone"])
+
+    def boundary(value: str) -> str:
+        local = datetime.combine(datetime.fromisoformat(value).date(), time.min, tzinfo=zone)
+        return local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    values = {
+        "start_boundary_utc": boundary(plan.start_date),
+        "end_boundary_utc": boundary(plan.end_date),
+    }
+    params = tuple(values[name] for name in template["bindings"])
+    sql = template["variants"][selector]
+    validate_sql(sql, max_ast_nodes=600)
+    if sql.count("?") != len(params):
+        raise ValueError("Reviewed SQL placeholder count differs from bindings")
+    return CompiledQuery(sql, params, max_ast_nodes=600)
+
+
+def _compile_declarative_query(plan: QueryPlan, template: dict, model: dict) -> CompiledQuery:
+    """Compile restricted aggregate AST. Identifiers come only from the validated model."""
+    if len(plan.periods) > 1:
+        raise ValueError("Declarative query templates do not support period comparisons")
+    if plan.periods and plan.periods[0] != (plan.start_date, plan.end_date):
+        raise ValueError("Declarative query period does not match plan date range")
+    metric = next((item for item in model["metrics"] if item["metric_id"] == plan.metric_id), None)
+    if metric is None:
+        raise ValueError(f"Unknown semantic metric: {plan.metric_id}")
+    approved_joins = {
+        (item["left"], item["right"], item["type"]) for item in model["allowed_joins"]
+    }
+    from .semantic_model import _validate_declarative_template
+
+    _validate_declarative_template(template, metric, model, approved_joins)
+    source = template["source_table"]
+    aliases = {source: "t0"}
+    from_sql = f'FROM "{source}" t0'
+    joins_sql = []
+    join_params: list[object] = []
+    for index, join in enumerate(template["joins"], start=1):
+        table = join["right"].split(".", 1)[0]
+        alias = f"t{index}"
+        left_table, left_column = join["left"].split(".", 1)
+        _, right_column = join["right"].split(".", 1)
+        aliases[table] = alias
+        join_keyword = "LEFT JOIN" if join["type"] == "left" else "JOIN"
+        on_clause = f'{aliases[left_table]}."{left_column}" = {alias}."{right_column}"'
+        for item in template.get("join_filters", []):
+            if item["join_index"] == index - 1:
+                _, column = item["field"].split(".", 1)
+                on_clause += f' AND {alias}."{column}" = ?'
+                join_params.append(item["value"])
+        joins_sql.append(f'{join_keyword} "{table}" {alias} ON {on_clause}')
+
+    def sql_field(reference: str) -> str:
+        table, column = reference.split(".", 1)
+        return f'{aliases[table]}."{column}"'
+
+    aggregate_specs = template.get("aggregates")
+    aggregate_expressions: dict[str, str] = {}
+    if aggregate_specs:
+        aggregate_select = []
+        for item in aggregate_specs:
+            value_expression = sql_field(item["field"])
+            if "weight_field" in item:
+                value_expression = (
+                    f'COALESCE({value_expression}, 0) * '
+                    f'COALESCE({sql_field(item["weight_field"])}, {item["null_weight"]})'
+                )
+            expression = f'{item["aggregation"].upper()}('
+            if item.get("distinct", False):
+                expression += "DISTINCT "
+            expression += f'{value_expression})'
+            if "empty_value" in template and item["aggregation"] != "count":
+                expression = f'COALESCE({expression}, {template["empty_value"]})'
+            aggregate_expressions[item["alias"]] = expression
+            aggregate_select.append(f'{expression} AS "{item["alias"]}"')
+    else:
+        aggregate = template["aggregation"].upper()
+        value_expr = f'{aggregate}({sql_field(template["value_field"])})'
+        if "empty_value" in template:
+            value_expr = f'COALESCE({value_expr}, {template["empty_value"]})'
+        result_column = "amount_cents" if template["aggregation"] == "sum" else "value"
+        aggregate_select = [f'{value_expr} AS {result_column}']
+    dimension_field = template["dimensions"].get(plan.dimension) if plan.dimension is not None else None
+    if plan.dimension is not None and dimension_field is None:
+        raise ValueError("Dimension is not supported by declarative query template")
+    group_expr = sql_field(dimension_field) if dimension_field else None
+    if group_expr and plan.dimension in template.get("dimension_defaults", {}):
+        default = template["dimension_defaults"][plan.dimension].replace("'", "''")
+        group_expr = f"COALESCE({group_expr}, '{default}')"
+    expression = model["dimensions"].get(plan.dimension, {}).get("expression") if plan.dimension else None
+    if group_expr and expression == "utc_day":
+        group_expr = f"substr({group_expr}, 1, 10)"
+    elif group_expr and expression == "utc_month":
+        group_expr = f"substr({group_expr}, 1, 7)"
+    select_expr = f"{group_expr} AS group_value" if group_expr else "'全部' AS group_value"
+    predicates = [f"{sql_field(template['time_field'])} >= ?", f"{sql_field(template['time_field'])} < ?"]
+    params: list[object] = [
+        *join_params, plan.start_date + "T00:00:00Z", plan.end_date + "T00:00:00Z",
+    ]
+    for item in template["filters"]:
+        field = sql_field(item["field"])
+        if item["operator"] == "eq":
+            predicates.append(f"{field} = ?")
+            params.append(item["value"])
+        elif item["operator"] == "in":
+            values = item["value"]
+            predicates.append(f"{field} IN ({', '.join('?' for _ in values)})")
+            params.extend(values)
+    if plan.region is not None:
+        region_field = template.get("region_field") or template["dimensions"].get("region")
+        if region_field is None:
+            raise ValueError("Region filter is not supported by declarative query template")
+        predicates.append(f"{sql_field(region_field)} = ?")
+        params.append(plan.region)
+    group_clause = f" GROUP BY {group_expr}" if group_expr else ""
+    derived_select = []
+    for item in template.get("derived", []):
+        numerator = aggregate_expressions[item["numerator"]]
+        if item["operation"] == "share":
+            expression = f"1.0 * {numerator} / NULLIF(SUM({numerator}) OVER (), 0)"
+        elif item["operation"] == "total":
+            expression = f"SUM({numerator}) OVER ()"
+        else:
+            expression = (f'1.0 * {numerator} / '
+                          f'NULLIF({aggregate_expressions[item["denominator"]]}, 0)')
+        derived_select.append(f'{expression} AS "{item["alias"]}"')
+    if template.get("grain_field"):
+        grain_expr = sql_field(template["grain_field"])
+        grain_group_fields = [group_expr or "'全部'", grain_expr]
+        inner_sql = (
+            f"SELECT {select_expr}, {', '.join(aggregate_select)} {from_sql} "
+            + " ".join(joins_sql)
+            + f" WHERE {' AND '.join(predicates)} GROUP BY {', '.join(grain_group_fields)}"
+        )
+        outer_aggregates = [
+            f'SUM(grain_rows."{item["alias"]}") AS "{item["alias"]}"'
+            for item in aggregate_specs
+        ]
+        outer_derived = [
+            f'1.0 * SUM(grain_rows."{item["numerator"]}") / '
+            f'NULLIF(SUM(grain_rows."{item["denominator"]}"), 0) AS "{item["alias"]}"'
+            for item in template.get("derived", [])
+        ]
+        outer_group_value = "grain_rows.group_value" if group_expr else "'全部' AS group_value"
+        outer_group_clause = " GROUP BY grain_rows.group_value" if group_expr else ""
+        base_sql = (
+            f"SELECT {outer_group_value}, {', '.join([*outer_aggregates, *outer_derived])} "
+            f"FROM ({inner_sql}) grain_rows{outer_group_clause}"
+        )
+    else:
+        base_sql = (
+            f"SELECT {', '.join([select_expr, *aggregate_select, *derived_select])} {from_sql} "
+            + " ".join(joins_sql)
+            + f" WHERE {' AND '.join(predicates)}{group_clause}"
+        )
+    sql = f"{base_sql} ORDER BY group_value LIMIT 100"
+    validate_sql(sql)
+    return CompiledQuery(sql, tuple(params), vm_step_budget=template.get("vm_step_budget"))

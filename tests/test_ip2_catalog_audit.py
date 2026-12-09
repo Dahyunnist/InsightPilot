@@ -75,7 +75,7 @@ class IP2CatalogAuditTests(unittest.TestCase):
         self.assertIsNone(food["value"])
 
         boundary_path = ROOT / "reports/ip2-boundary-development-manifest-v1.json"
-        catalog_path = ROOT / "reports/ip2-metric-catalog-audit-v1.json"
+        catalog_path = ROOT / "docs/learning/ip2-metric-catalog-audit-2026-12-09-r6.json"
         self.assertEqual(boundaries, json.loads(boundary_path.read_text(encoding="utf-8")))
         self.assertEqual(report, json.loads(catalog_path.read_text(encoding="utf-8")))
 

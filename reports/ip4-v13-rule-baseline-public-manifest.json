@@ -123,8 +123,8 @@
     "manifest_path": "reports/ip4-v13-rule-baseline-manifest.json",
     "report_path": "reports/ip4-v13-rule-baseline.json"
   },
-  "normalizer_sha256": "3e4d2b366392f09c8b27aa36c3d6423c04979a8b495157c28a562f0469a5c752",
-  "schema_sha256": "9af957b8fdd527e8b184266e3e324d66edec22136fd516b9f04d2d94881622fd",
+  "normalizer_sha256": "608b25914de1448d49665f288f75ed6d9c6995addfd4facc5d9900fee4d2bf24",
+  "schema_sha256": "557746bb34a8c5f83d3c7c0fe992792a40fb1d3dbfa527a5807864af30a7e99d",
   "blocked_fields": [
     "runtime.lock_sha256"
   ]

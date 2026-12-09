@@ -50,6 +50,7 @@ class QueryCancelledError(QueryExecutionError):
 QUERY_TIMEOUT_SECONDS = 2.0
 PROGRESS_OP_INTERVAL = 1000
 MAX_VM_STEPS = 250_000
+MAX_TEMPLATE_VM_STEPS = 1_000_000
 
 
 def _authorize(action: int, arg1: str | None, arg2: str | None, _database: str | None, _source: str | None) -> int:
@@ -79,7 +80,7 @@ def execute_readonly(
     if not database_path.is_file():
         raise QueryExecutionError("固定数据文件不存在；先运行 python data/seed.py。")
     try:
-        validate_sql(query.sql)
+        validate_sql(query.sql, max_ast_nodes=query.max_ast_nodes)
     except SQLPolicyError as exc:
         raise QueryExecutionError(f"SQL 策略拒绝：{exc}") from None
     uri = "file:" + quote(database_path.resolve().as_posix(), safe="/:\\") + "?mode=ro"
@@ -96,7 +97,10 @@ def execute_readonly(
             # The 50,000-order enterprise benchmark uses the documented hard 250,000-step cap.
             legacy_fixture = (version == "insightpilot-multidomain-v1" or
                               version == "insightpilot-enterprise-v1" and order_count < 50_000)
-            vm_budget = MAX_VM_STEPS * 20 if legacy_fixture else MAX_VM_STEPS
+            requested_budget = query.vm_step_budget or MAX_VM_STEPS
+            if requested_budget > MAX_TEMPLATE_VM_STEPS:
+                raise QueryExecutionError("查询模板超过 VM 指令预算上限。", failure_code="query_budget")
+            vm_budget = max(requested_budget, MAX_VM_STEPS * 20 if legacy_fixture else MAX_VM_STEPS)
             deadline = time.monotonic() + QUERY_TIMEOUT_SECONDS
             execution_state = {"steps": 0, "timed_out": False, "over_budget": False}
 
@@ -133,7 +137,7 @@ def execute_readonly(
             if 'execution_state' in locals() and execution_state.get("cancelled"):
                 raise QueryCancelledError("分析已取消。") from None
             if 'execution_state' in locals() and execution_state["over_budget"]:
-                raise QueryBudgetError("查询超过 250,000 条 SQLite 虚拟机指令预算。") from None
+                raise QueryBudgetError(f"查询超过 {vm_budget:,} 条 SQLite 虚拟机指令预算。") from None
             raise QueryTimeoutError("查询超过 2 秒时间限制。") from None
         raise QueryExecutionError(f"只读查询失败：{exc.__class__.__name__}") from None
 

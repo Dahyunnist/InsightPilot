@@ -40,7 +40,7 @@ jobs:
           print(f"synthetic database identity verified: {identity[0]} {identity[1]}")
           PY
       - name: API concurrency and cancellation
-        run: python -m pytest -q -p no:cacheprovider tests/test_s7_enterprise_dataset.py::S7EnterpriseDatasetTests::test_concurrency_limit_and_live_cancel_survive_request_boundary
+        run: python -m pytest -q -p no:cacheprovider tests/test_s7_enterprise_dataset.py::S7EnterpriseDatasetTests::test_concurrency_limit_cancel_and_retry_route_lifecycle
       - name: IP-4 offline regression
         run: >-
           python -m pytest -q -p no:cacheprovider

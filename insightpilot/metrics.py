@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
+from .semantic_model import load_semantic_model
+
 REGION_VALUES = ("华东", "华南", "华北", "西南")
 REFUND_DATA_VERSIONS = ("insightpilot-s0-v1", "insightpilot-enterprise-v1", "insightpilot-multidomain-v1")
 
@@ -33,6 +35,7 @@ class Metric:
     denominator_definition: str = ""
     timezone: str = "UTC"
     freshness: str = "固定数据契约；无生产 freshness SLA 或实时性保证"
+    result_unit: str = "ratio"
 
 
 METRICS = {
@@ -107,9 +110,11 @@ METRICS = {
         "订单批准退款金额按有效 campaign touch 权重分摊；缺失 attribution 单独列示",
         "下单时间（UTC）", "仅 approved", grain="订单 × campaign attribution",
         source_tables=("orders", "refunds", "campaign_attributions", "campaigns"),
-        lineage=("orders.order_id", "refunds.amount_cents", "refunds.status", "refunds.refunded_at",
-                 "refunds.recorded_at",
-                 "campaign_attributions.weight", "campaigns.campaign_name"),
+        lineage=("orders.order_id", "orders.ordered_at", "orders.status", "orders.region",
+                 "refunds.order_id", "refunds.amount_cents", "refunds.status", "refunds.refunded_at",
+                 "refunds.recorded_at", "campaign_attributions.order_id",
+                 "campaign_attributions.campaign_id", "campaign_attributions.weight",
+                 "campaigns.campaign_id", "campaigns.campaign_name"),
         valid_dimensions=("campaign",), definition_source="docs/product-contract.md#多触点活动归因",
         example_question="比较各活动带来的批准退款金额贡献？",
         required_data_versions=("insightpilot-enterprise-v1", "insightpilot-multidomain-v1"),
@@ -183,14 +188,34 @@ for _key in ("approved_refund_order_rate", "approved_refund_amount_rate",
              "approved_refund_amount_contribution", "approved_refund_amount"):
     METRICS[_key] = replace(METRICS[_key], valid_dimensions=_COHORT_DIMS)
 
+# YAML model is source of truth for catalog metadata. SQL remains reviewed Python templates.
+_SEMANTIC_MODEL = load_semantic_model()
+_METRIC_FIELDS = set(Metric.__dataclass_fields__)
+
+
+def metrics_from_semantic_model(model: dict) -> dict[str, Metric]:
+    """Build validated planner metadata from any already-validated semantic model."""
+    result: dict[str, Metric] = {}
+    for definition in model["metrics"]:
+        values = {key: value for key, value in definition.items() if key in _METRIC_FIELDS}
+        for field in ("source_tables", "lineage", "valid_dimensions", "access_scopes", "required_data_versions"):
+            values[field] = tuple(values[field])
+        metric = Metric(**values)
+        result[metric.metric_id] = metric
+    return result
+
+
+METRICS = metrics_from_semantic_model(_SEMANTIC_MODEL)
+
 
 # Append-only version index. Existing catalog entries seed the initial versions.
 METRIC_VERSIONS = {(metric.metric_id, metric.definition_version): metric for metric in METRICS.values()}
 
-def retrieve_metrics(question: str) -> list[Metric]:
+def retrieve_metrics(question: str, *, semantic_model: dict | None = None) -> list[Metric]:
     """Rank metrics by explicit business-language cues; never pick vague refund rate."""
     q = question.lower()
-    scores = {key: 0 for key in METRICS}
+    catalog = metrics_from_semantic_model(semantic_model) if semantic_model is not None else METRICS
+    scores = {key: 0 for key in catalog}
     if any(term in q for term in ("roi", "投资回报", "投资回报率", "广告回报率", "净回报率")):
         scores["marketing_net_roi"] = 20
     if any(term in q for term in ("库存周转率", "库存周转", "存货周转率", "存货周转")):
@@ -230,48 +255,50 @@ def retrieve_metrics(question: str) -> list[Metric]:
     if "退款率" in q or "退款比例" in q:
         scores["approved_refund_order_rate"] += 1
         scores["approved_refund_amount_rate"] += 1
+    # New YAML-only metrics use their reviewed label, formula and example as
+    # deterministic vocabulary. The model still chooses only ranked IDs.
+    for key, metric in catalog.items():
+        if key in METRICS:
+            continue
+        phrases = (metric.label, metric.example_question, metric.metric_id.replace("_", " "))
+        if any(phrase and phrase.casefold() in q for phrase in phrases):
+            scores[key] = max(scores[key], 10)
+        else:
+            words = [word for word in re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]{2,}",
+                    " ".join((metric.label, metric.example_question, metric.formula)).casefold())]
+            overlap = sum(1 for word in set(words) if word in q)
+            scores[key] = max(scores[key], min(overlap, 8))
     best = max(scores.values(), default=0)
     ordered = sorted(key for key, score in scores.items() if score == best and score > 0)
-    return [METRICS[key] for key in ordered]
+    return [catalog[key] for key in ordered]
 
 
-def required_access_scopes(question: str) -> set[str]:
-    candidates = retrieve_metrics(question)
+def required_access_scopes(question: str, *, semantic_model: dict | None = None) -> set[str]:
+    candidates = retrieve_metrics(question, semantic_model=semantic_model)
     if not candidates:
         return {"refund:read"}
     return {scope for metric in candidates for scope in metric.access_scopes}
 
 
-def catalog_document() -> dict:
+def catalog_document(semantic_model: dict | None = None) -> dict:
     """Return a deterministic, versioned semantic catalog for clients and audit."""
+    model = semantic_model or _SEMANTIC_MODEL
+    catalog = metrics_from_semantic_model(model)
     return {
-        "catalog_version": "insightpilot-semantic-catalog-v3",
-        "data_contract_version": "insightpilot-s0-v1",
-        "data_contract_versions": ["insightpilot-s0-v1", "insightpilot-enterprise-v1", "insightpilot-multidomain-v1",
-                                    "insightpilot-inventory-v1"],
+        "catalog_version": model["catalog_version"],
+        "data_contract_version": model["data_contract_version"],
+        "data_contract_versions": list(model["data_contract_versions"]),
         "metrics": [
             {
-                **asdict(METRICS[key]),
-                "numerator_definition": METRICS[key].numerator_definition or METRICS[key].formula.split("/")[0].strip(),
-                "denominator_definition": METRICS[key].denominator_definition or (
-                    METRICS[key].formula.split("/", 1)[1].strip()
-                    if "/" in METRICS[key].formula else "不适用；该指标为金额或计数聚合"
+                **asdict(catalog[key]),
+                "numerator_definition": catalog[key].numerator_definition or catalog[key].formula.split("/")[0].strip(),
+                "denominator_definition": catalog[key].denominator_definition or (
+                    catalog[key].formula.split("/", 1)[1].strip()
+                    if "/" in catalog[key].formula else "不适用；该指标为金额或计数聚合"
                 ),
             }
-            for key in sorted(METRICS)
+            for key in sorted(catalog)
         ],
-        "dimensions": {
-            "category": {"source": "products.category", "grain": "product", "sensitivity": "internal"},
-            "channel": {"source": "orders.channel", "grain": "order", "sensitivity": "internal"},
-            "refund_day_utc": {"source": "refunds.refunded_at", "grain": "UTC day", "sensitivity": "internal"},
-            "refund_status": {"source": "refunds.status", "grain": "refund record", "sensitivity": "internal"},
-            "region": {"source": "orders.region", "grain": "order", "sensitivity": "internal",
-                       "values": list(REGION_VALUES)},
-            "month_utc": {"source": "orders.ordered_at", "grain": "UTC month", "sensitivity": "internal"},
-            "campaign": {"source": "campaigns.campaign_name", "grain": "weighted attribution", "sensitivity": "internal"},
-            "inventory_category": {"source": "inventory_daily_snapshots.category", "grain": "product category", "sensitivity": "internal"},
-        },
-        "excluded_definitions": {
-            "refund_event_rate": "未有冻结公式、分母或生效版本；禁止自动替换成订单率/金额率。"
-        },
+        "dimensions": model["dimensions"],
+        "excluded_definitions": model.get("excluded_definitions", []),
     }

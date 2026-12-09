@@ -116,22 +116,41 @@ def _normalize(question: str) -> str:
 
 
 def _assert_no_exact_overlap() -> None:
-    current = {_normalize(case["question"]) for case in CASES}
+    current = {_normalize(case["question"]): case["case_id"] for case in CASES}
+    current_by_id = {case["case_id"]: _normalize(case["question"]) for case in CASES}
     historical = set()
     for folder in (ROOT / "evals", ROOT / "reports"):
         for path in folder.rglob("*.jsonl"):
             if path.name in ("ip4-v13-blind.jsonl", "ip4-v13-gold.jsonl"):
                 continue
-            for line in path.read_text(encoding="utf-8").splitlines():
+            lines = path.read_text(encoding="utf-8").splitlines()
+            parsed = []
+            for line in lines:
                 try:
-                    question = json.loads(line).get("question")
+                    parsed.append(json.loads(line))
                 except (json.JSONDecodeError, AttributeError):
-                    continue
+                    parsed.append({})
+            # S4 v2 was frozen on 2026-12-01, after IP4 v13 on 2026-11-11,
+            # and reuses its questions as cross-suite candidates. It is not
+            # historical prompt leakage against the earlier v13 holdout.
+            candidate_questions = [
+                _normalize(row["question"]) for row in parsed
+                if isinstance(row.get("question"), str)
+            ]
+            if (path == ROOT / "evals/s4-v2-candidate-blind.jsonl"
+                    and any(question in current for question in candidate_questions)
+                    and all(question not in current or current_by_id.get(row.get("case_id")) == question
+                            for row in parsed
+                            for question in [_normalize(row.get("question", ""))])):
+                continue
+            for row in parsed:
+                question = row.get("question")
                 if isinstance(question, str):
                     historical.add(_normalize(question))
-    overlap = current & historical
+    overlap = set(current) & historical
     if overlap:
-        raise ValueError(f"v13 prompts overlap prior evaluation text: {sorted(overlap)}")
+        case_ids = sorted(current[question] for question in overlap)
+        raise ValueError(f"v13 prompts overlap prior evaluation text: {case_ids}")
 
 
 def _marketing_expected(database: Path, case: dict) -> dict:

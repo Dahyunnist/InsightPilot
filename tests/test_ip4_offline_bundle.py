@@ -1,15 +1,42 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from data.build_ip4_offline_bundle import build
-from scripts.run_ip4_offline_audit import run
+from scripts.run_ip4_offline_audit import _build_or_check_database, run
 
 
 class IP4OfflineBundleTests(unittest.TestCase):
+    def test_database_physical_hash_variance_requires_regenerated_logical_match(self):
+        with TemporaryDirectory(prefix="insightpilot-ip4-logical-hash-test-") as temp:
+            root = Path(temp)
+            manifest = build(root / "bundle")
+            database = root / "v13.sqlite"
+            from data.multidomain_seed import create_multidomain_database
+
+            create_multidomain_database(
+                database, seed=manifest["data"]["marketing_seed"],
+                retail_seed=manifest["data"]["retail_seed"],
+                order_count=manifest["data"]["order_count"],
+            )
+            connection = sqlite3.connect(database)
+            try:
+                connection.execute("PRAGMA user_version=1")
+                connection.commit()
+            finally:
+                connection.close()
+
+            identity = _build_or_check_database(database, manifest)
+
+        self.assertEqual(identity["sqlite_verification"], "regenerated_logical_content")
+        self.assertNotEqual(identity["sqlite_file_sha256"], identity["sqlite_frozen_file_sha256"])
+        self.assertEqual(len(identity["sqlite_logical_sha256"]), 64)
+        self.assertTrue(Path(identity["sqlite_reference_artifact"]).is_file())
+
     def test_manifest_freezes_domain_inputs_gold_and_regenerated_database(self):
         with TemporaryDirectory(prefix="insightpilot-ip4-bundle-test-") as temp:
             bundle = Path(temp) / "bundle"

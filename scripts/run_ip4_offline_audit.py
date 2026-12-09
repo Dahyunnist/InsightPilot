@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -35,6 +36,39 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _sha_jsonl(path: Path) -> str:
+    content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
+def _logical_database_sha256(database: Path) -> str:
+    """Hash SQLite schema and ordered table contents, independent of file layout."""
+    connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        objects = connection.execute(
+            "SELECT type,name,tbl_name,sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"
+        ).fetchall()
+        digest = hashlib.sha256()
+        digest.update(json.dumps(objects, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        tables = [name for kind, name, _table, _sql in objects if kind == "table"]
+        for table in tables:
+            quoted = '"' + table.replace('"', '""') + '"'
+            columns = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
+            names = [column[1] for column in columns]
+            digest.update(json.dumps(columns, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            if not names:
+                continue
+            order = ",".join('"' + name.replace('"', '""') + '"' for name in names)
+            for row in connection.execute(f"SELECT * FROM {quoted} ORDER BY {order}"):
+                encoded = json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
+                digest.update(len(encoded).to_bytes(8, "big"))
+                digest.update(encoded)
+        return digest.hexdigest()
+    finally:
+        connection.close()
+
+
 def _load_cases(manifest: dict, bundle: Path) -> tuple[list[dict], dict[str, dict]]:
     source_v13 = manifest.get("source_v13")
     if not isinstance(source_v13, dict):
@@ -45,13 +79,15 @@ def _load_cases(manifest: dict, bundle: Path) -> tuple[list[dict], dict[str, dic
         "gold_sha256": ROOT / "evals/ip4-v13-gold.jsonl",
     }
     for key, path in source_paths.items():
-        if not path.exists() or _sha(path) != source_v13.get(key):
+        hasher = _sha_jsonl if key in {"blind_sha256", "gold_sha256"} else _sha
+        if not path.exists() or hasher(path) != source_v13.get(key):
             raise ValueError(f"Offline bundle does not match the repository v13 frozen artifact: {key}")
     cases, gold_by_id = [], {}
     for domain, paths in manifest["domains"].items():
         blind_path = bundle / paths["blind_path"]
         gold_path = bundle / paths["gold_path"]
-        if _sha(blind_path) != paths["blind_sha256"] or _sha(gold_path) != paths["gold_sha256"]:
+        if (_sha_jsonl(blind_path) != paths["blind_sha256"]
+                or _sha_jsonl(gold_path) != paths["gold_sha256"]):
             raise ValueError(f"Frozen blind/gold hash mismatch for {domain}")
         domain_cases = [json.loads(line) for line in blind_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         domain_gold = [json.loads(line) for line in gold_path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -155,8 +191,7 @@ def _build_or_check_database(database: Path, manifest: dict) -> dict:
         data = manifest["data"]
         create_multidomain_database(database, seed=data["marketing_seed"], retail_seed=data["retail_seed"],
                                     order_count=data["order_count"])
-    if _sha(database) != manifest["data"]["sqlite_sha256"]:
-        raise ValueError("SQLite dataset file hash differs from the frozen offline manifest")
+    actual_file_sha256 = _sha(database)
     connection = sqlite3.connect(database)
     try:
         identity = dict(connection.execute("SELECT key,value FROM data_meta"))
@@ -173,6 +208,39 @@ def _build_or_check_database(database: Path, manifest: dict) -> dict:
     for key, value in expected_identity.items():
         if identity.get(key) != value:
             raise ValueError(f"SQLite dataset identity mismatch: {key}")
+    frozen_file_sha256 = manifest["data"]["sqlite_sha256"]
+    if actual_file_sha256 == frozen_file_sha256:
+        identity["sqlite_verification"] = "frozen_file_hash"
+    else:
+        # SQLite serializes equivalent databases differently across platforms and
+        # library versions. Compare against an independently regenerated reference
+        # instead of weakening the frozen content check to metadata alone.
+        reference = ROOT / ".tmp" / f"ip4-v13-logical-reference-{uuid.uuid4().hex}.sqlite"
+        reference.parent.mkdir(parents=True, exist_ok=True)
+        data = manifest["data"]
+        create_multidomain_database(
+            reference, seed=data["marketing_seed"], retail_seed=data["retail_seed"],
+            order_count=data["order_count"],
+        )
+        reference_connection = sqlite3.connect(reference)
+        try:
+            reference_identity = dict(reference_connection.execute("SELECT key,value FROM data_meta"))
+        finally:
+            reference_connection.close()
+        for key, value in expected_identity.items():
+            if reference_identity.get(key) != value:
+                raise ValueError(f"Regenerated SQLite reference identity mismatch: {key}")
+        actual_logical_sha256 = _logical_database_sha256(database)
+        reference_logical_sha256 = _logical_database_sha256(reference)
+        if actual_logical_sha256 != reference_logical_sha256:
+            raise ValueError("SQLite logical contents differ from the regenerated frozen dataset")
+        identity.update({
+            "sqlite_verification": "regenerated_logical_content",
+            "sqlite_file_sha256": actual_file_sha256,
+            "sqlite_frozen_file_sha256": frozen_file_sha256,
+            "sqlite_logical_sha256": actual_logical_sha256,
+            "sqlite_reference_artifact": str(reference),
+        })
     return identity
 
 
@@ -211,7 +279,13 @@ def run(bundle: Path = BUNDLE, database: Path = DEFAULT_DATABASE, output: Path |
     retrieval_eval = (json.loads(retrieval_eval_path.read_text(encoding="utf-8"))
                       if retrieval_eval_path.exists() else None)
     project_cap = float(ledger["cap_usd"])
+    authorized_cap_increase = float(ledger.get("authorized_cap_increase_usd", 0.0))
     latest_remaining = float(ledger["remaining_global_cap_after_ip4_v13_model_usd"])
+    prior_audited_cap = float(legacy_audit["new_cap_usd"])
+    prior_authorized_increase = float(legacy_audit["authorized_cap_increase_usd"])
+    authorized_increase_since_audit = authorized_cap_increase - prior_authorized_increase
+    if abs(project_cap - prior_audited_cap - authorized_increase_since_audit) > 1e-8:
+        raise ValueError("Authorized cap increase does not reconcile to the prior audited cap")
     planned_reserve = round(budgeted_max_calls * per_request_usd, 8)
     usage_estimate_after_v8 = legacy_audit["named_usage_estimates_after_v8_usd"] + sum(
         ledger[key]["peak_list_price_estimate_usd"] for key in (
@@ -224,7 +298,8 @@ def run(bundle: Path = BUNDLE, database: Path = DEFAULT_DATABASE, output: Path |
     current_retrieval_peak_estimate = retrieval_ledger.get("peak_price_estimate_usd", 0.0)
     booked_breakdown = round(usage_estimate_after_v8 + older_unreconciled + prior_v13_reserve
                              + current_v13_peak_estimate + current_retrieval_peak_estimate, 8)
-    if abs(booked_breakdown - (project_cap - latest_remaining)) > 1e-8:
+    ledger_implied_booked = round(project_cap - authorized_increase_since_audit - latest_remaining, 8)
+    if abs(booked_breakdown - ledger_implied_booked) > 1e-8:
         raise ValueError("Current cumulative peak/reserve breakdown does not reconcile to the ledger")
     retrieval_status = "pending_user_authorization_and_provider_transport"
     retrieval_summary = None
@@ -288,6 +363,8 @@ def run(bundle: Path = BUNDLE, database: Path = DEFAULT_DATABASE, output: Path |
         "suite_id": manifest["suite_id"], "manifest_sha256": _sha(manifest_path),
         "data": {key: identity.get(key) for key in
                  ("data_version", "data_fingerprint", "seed", "retail_seed", "snapshot_at")},
+        "database_verification": {key: value for key, value in identity.items()
+                                  if key.startswith("sqlite_")},
         "model_calls": 0, "model_requests_sent": 0, "estimated_model_cost_usd": 0.0,
         "sample_limit": manifest["sample_limit"],
         "ruleplanner_sqlite": sqlite_arm,
@@ -319,7 +396,9 @@ def run(bundle: Path = BUNDLE, database: Path = DEFAULT_DATABASE, output: Path |
             "latest_ledger_remaining_before_reserve_usd": (
                 retrieval_eval["remaining_before_usd"] if retrieval_summary else latest_remaining),
             "post_model_evaluation_ledger_remaining_usd": latest_remaining,
-            "ledger_implied_booked_peak_estimates_and_reserves_usd": round(project_cap - latest_remaining, 8),
+            "authorized_cap_increase_usd": authorized_cap_increase,
+            "authorized_cap_increase_since_prior_audit_usd": authorized_increase_since_audit,
+            "ledger_implied_booked_peak_estimates_and_reserves_usd": ledger_implied_booked,
             "cumulative_accounting_breakdown": {
                 "usage_backed_peak_price_estimates_usd": round(usage_estimate_after_v8, 8),
                 "older_reserve_or_unreconciled_usage_usd": older_unreconciled,

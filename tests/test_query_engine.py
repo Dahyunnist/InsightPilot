@@ -7,6 +7,7 @@ import psycopg
 from insightpilot.planner import QueryPlan
 from insightpilot.query_engine import PostgresQueryEngine, QueryEngine, SQLiteQueryEngine
 from insightpilot.runner import QueryExecutionError, QueryTimeoutError
+from insightpilot.semantic_model import load_semantic_model
 from insightpilot.sql import compile_query
 
 
@@ -16,6 +17,10 @@ class FakeConnection:
         self.error = error
         self.calls = []
         self.description = [SimpleNamespace(name="group_value"), SimpleNamespace(name="value")]
+        model = load_semantic_model()
+        self.schema_rows = [(table, column) for table, columns in model["tables"].items()
+                            for column in model["allowed_fields"][table]]
+        self.data_version = model["data_contract_version"]
 
     @contextmanager
     def transaction(self):
@@ -23,14 +28,26 @@ class FakeConnection:
 
     def execute(self, sql, params=()):
         self.calls.append((sql, tuple(params)))
-        if self.error and "FROM orders" in sql:
+        if "FROM data_meta" in sql:
+            return self
+        if self.error and ("FROM orders" in sql or 'FROM "orders"' in sql):
             raise self.error
-        if sql.startswith("SELECT ") and "FROM orders" in sql:
+        if "information_schema.columns" in sql:
+            return self
+        if sql.startswith("SELECT ") and ("FROM orders" in sql or 'FROM "orders"' in sql):
             return self
         return self
 
     def fetchmany(self, size):
         return self.rows[:size]
+
+    def fetchone(self):
+        return (self.data_version,)
+
+    def fetchall(self):
+        if self.calls and "information_schema.columns" in self.calls[-1][0]:
+            return self.schema_rows
+        return []
 
 
 class FakePool:
@@ -47,6 +64,7 @@ class MetadataConnection(FakeConnection):
         super().__init__(error=error)
         self.metadata = [("data_version", "insightpilot-multidomain-v1"),
                          ("data_fingerprint", "f" * 64)]
+        self.data_version = "insightpilot-multidomain-v1"
 
     def execute(self, sql, params=()):
         self.calls.append((sql, tuple(params)))
@@ -55,10 +73,41 @@ class MetadataConnection(FakeConnection):
         return self
 
     def fetchall(self):
+        if self.calls and "information_schema.columns" in self.calls[-1][0]:
+            return self.schema_rows
         return self.metadata
 
 
 class QueryEngineTests(unittest.TestCase):
+    def test_declarative_query_rejects_period_comparison_instead_of_dropping_period(self):
+        plan = QueryPlan(
+            "refund_amount_by_status", "2026-01-01", "2026-01-08", None, "refund_status",
+            (("2026-01-01", "2026-01-08"), ("2026-02-01", "2026-02-08")),
+        )
+        with self.assertRaisesRegex(ValueError, "do not support period comparisons"):
+            compile_query(plan)
+
+    def test_declarative_query_rejects_mismatched_period_and_date_range(self):
+        plan = QueryPlan(
+            "refund_amount_by_status", "2026-01-01", "2026-01-08", None, "refund_status",
+            (("2025-12-01", "2026-01-01"),),
+        )
+        with self.assertRaisesRegex(ValueError, "does not match plan date range"):
+            compile_query(plan)
+
+    def test_postgres_startup_schema_check_is_read_only_and_cached_per_pool(self):
+        connection = FakeConnection()
+        pool = FakePool(connection)
+        engine = PostgresQueryEngine("unused", pool=pool)
+
+        engine.validate_schema_at_startup()
+        engine.validate_schema_at_startup()
+
+        statements = [sql for sql, _params in connection.calls]
+        self.assertEqual(2, statements.count("SET TRANSACTION READ ONLY"))
+        self.assertEqual(2, statements.count("SET LOCAL ROLE insightpilot_reader"))
+        self.assertEqual(1, sum("information_schema.columns" in sql for sql in statements))
+
     def test_refund_queries_use_postgres_compatible_join_syntax(self):
         plans = (
             QueryPlan("approved_refund_amount_rate", "2026-10-05", "2026-10-12", None, None),
@@ -67,8 +116,14 @@ class QueryEngineTests(unittest.TestCase):
         for plan in plans:
             with self.subTest(metric=plan.metric_id):
                 sql = compile_query(plan).sql
-                self.assertIn("JOIN refunds r ON", sql)
-                self.assertNotIn("CROSS JOIN refunds r ON", sql)
+                if plan.metric_id == "approved_refund_amount_rate":
+                    self.assertIn('LEFT JOIN "refunds" t1 ON', sql)
+                else:
+                    self.assertIn('LEFT JOIN "refunds" t1 ON', sql)
+                    self.assertIn('LEFT JOIN "campaign_attributions" t2 ON', sql)
+                    self.assertIn('LEFT JOIN "campaigns" t3 ON', sql)
+                    self.assertIn("COALESCE(t3.\"campaign_name\", '未归因')", sql)
+                    self.assertIn("approved", compile_query(plan).params)
 
     def test_postgres_adapter_is_query_engine_and_binds_scope_and_parameters(self):
         connection = FakeConnection([("全部", 0.25)])
@@ -90,6 +145,56 @@ class QueryEngineTests(unittest.TestCase):
         self.assertIn("LIMIT 100", statement)
         self.assertEqual(params, query.params)
 
+    def test_declarative_join_compiles_and_binds_parameters_for_postgres_adapter(self):
+        model = load_semantic_model()
+        metric_id = "synthetic_paid_amount_total"
+        metric = {
+            "metric_id": metric_id, "result_unit": "cents", "label": "合成品类实付金额",
+            "formula": "合成订单实付金额求和", "time_basis": "下单时间（UTC）",
+            "refund_status": "仅 paid", "definition_version": "1.0.0",
+            "effective_from": "2026-10-01", "grain": "订单 × 品类",
+            "source_tables": ["orders", "products"],
+            "lineage": ["orders.product_id", "orders.paid_amount_cents", "orders.ordered_at",
+                        "orders.status", "orders.region", "products.product_id", "products.category"],
+            "valid_dimensions": ["category", "region"], "access_scopes": ["refund:read"],
+            "definition_source": "synthetic-test", "example_question": "合成品类实付金额？",
+            "required_data_versions": ["insightpilot-s0-v1"], "business_domain": "synthetic",
+            "numerator_definition": "实付金额总和", "denominator_definition": "无",
+            "timezone": "UTC", "freshness": "synthetic fixture",
+        }
+        model["metrics"].append(metric)
+        model["allowed_joins"].append(
+            {"left": "orders.product_id", "right": "products.product_id", "type": "inner"}
+        )
+        model["query_templates"][metric_id] = {
+            "kind": "aggregate", "source_table": "orders", "value_field": "orders.paid_amount_cents",
+            "aggregation": "sum", "time_field": "orders.ordered_at",
+            "joins": [{"left": "orders.product_id", "right": "products.product_id", "type": "inner"}],
+            "filters": [{"field": "orders.status", "operator": "eq", "value": "paid"}],
+            "dimensions": {"category": "products.category", "region": "orders.region"},
+        }
+        plan = QueryPlan(metric_id, "2026-10-01", "2026-10-08", "华东", "category")
+        query = compile_query(plan, semantic_model=model)
+        self.assertEqual(query.params, ("2026-10-01T00:00:00Z", "2026-10-08T00:00:00Z", "paid", "华东"))
+        self.assertEqual(query.sql.count("?"), len(query.params))
+
+        connection = FakeConnection([("A", 100)])
+        connection.description = [SimpleNamespace(name="group_value"), SimpleNamespace(name="amount_cents")]
+        engine = PostgresQueryEngine("unused", tenant_id="tenant-a", pool=FakePool(connection))
+        rows, backend = engine.execute_readonly(query)
+
+        statement, params = next(
+            (sql, bound) for sql, bound in connection.calls if 'FROM "orders"' in sql and '"products"' in sql
+        )
+        self.assertEqual(backend, "postgresql")
+        self.assertEqual(rows, [{"group_value": "A", "amount_cents": 100}])
+        self.assertIn("JOIN", statement)
+        self.assertNotIn("?", statement)
+        self.assertEqual(statement.count("%s"), len(query.params))
+        self.assertEqual(params, query.params)
+        self.assertIn(("SET LOCAL ROLE insightpilot_reader", ()), connection.calls)
+        self.assertIn(("SELECT set_config('app.tenant_id', %s, true)", ("tenant-a",)), connection.calls)
+
     def test_reused_pool_rebinds_local_tenant_scope_for_each_request(self):
         connection = FakeConnection([("全部", 0.25)])
         engine = PostgresQueryEngine("unused", pool=FakePool(connection))
@@ -105,7 +210,7 @@ class QueryEngineTests(unittest.TestCase):
             ("SELECT set_config('app.tenant_id', %s, true)", ("tenant-b",)),
         ])
         query_calls = [index for index, (sql, _params) in enumerate(connection.calls)
-                       if "FROM orders" in sql and "LIMIT 100" in sql]
+                       if ('FROM orders' in sql or 'FROM "orders"' in sql) and "LIMIT 100" in sql]
         scope_indexes = [index for index, (sql, _params) in enumerate(connection.calls)
                          if sql == "SELECT set_config('app.tenant_id', %s, true)"]
         self.assertEqual(len(query_calls), 2)
@@ -126,6 +231,18 @@ class QueryEngineTests(unittest.TestCase):
         with self.assertRaises(QueryExecutionError) as raised:
             missing_tenant.read_data_identity()
         self.assertEqual(raised.exception.failure_code, "tenant_scope_missing")
+
+    def test_postgres_schema_mismatch_fails_before_dataset_identity_or_planning(self):
+        connection = MetadataConnection()
+        connection.schema_rows = [row for row in connection.schema_rows
+                                  if row != ("orders", "order_id")]
+        engine = PostgresQueryEngine("unused", tenant_id="tenant-a", pool=FakePool(connection))
+
+        with self.assertRaises(QueryExecutionError) as raised:
+            engine.read_data_identity()
+
+        self.assertEqual(raised.exception.failure_code, "schema_error")
+        self.assertFalse(any("FROM data_meta" in sql for sql, _ in connection.calls))
 
     def test_postgres_data_identity_timeout_uses_statement_budget_and_maps_timeout(self):
         timeout = RuntimeError("canceling statement due to statement timeout")

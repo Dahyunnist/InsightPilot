@@ -113,8 +113,17 @@ class QueryEngineContractTests(unittest.TestCase):
 
         self.assertEqual(MAX_VM_STEPS, 250_000)
         with patch("insightpilot.runner.MAX_VM_STEPS", 1_000):
-            with self.assertRaisesRegex(QueryBudgetError, "250,000"):
+            with self.assertRaisesRegex(QueryBudgetError, "1,000"):
                 execute_readonly(database, query)
+
+    def test_full_year_campaign_attribution_uses_bounded_template_budget(self):
+        query = compile_query(QueryPlan(
+            "approved_refund_campaign_attribution", "2026-01-01", "2027-01-01", "华东", "campaign"))
+        self.assertEqual(query.vm_step_budget, 1_000_000)
+        self.assertEqual(MAX_VM_STEPS, 250_000)
+        ordinary = compile_query(QueryPlan(
+            "approved_refund_amount_rate", "2026-10-05", "2026-10-12", None, None))
+        self.assertIsNone(ordinary.vm_step_budget)
 
     def test_enterprise_query_stops_when_two_second_deadline_expires(self):
         database = self._enterprise_budget_fixture(Path(self.tempdir.name) / "enterprise-timeout.sqlite",

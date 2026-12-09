@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "suite_id": "s4-v3-30",
+  "evidence_kind": "deterministic_rule_planner_cold_warm_semantic_cache",
+  "evaluator_source_sha256": "0e18fab976bd331c3a841b7a03fd5f9fd548dc97b59bbf2f5a18a0e4d584d36c",
+  "semantic_model_sha256": "1939ff6660ff6006b9e5e716cadc3c721c0c72453cec4440be6939a2f8adc9f0",
+  "data_version": "insightpilot-enterprise-v1",
+  "data_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "observed_model_cost_usd": 0,
+  "model_cost_savings_measured": false,
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "order_count": 50000,
+  "case_count_per_pass": 30,
+  "cases_run": 60,
+  "cold": {
+    "passed": 30,
+    "planner_invocations": 23,
+    "cache_hits": 0,
+    "latency_ms": {
+      "p50": 6.350499999999999,
+      "p95_nearest_rank": 22.219,
+      "max": 45.272
+    }
+  },
+  "warm": {
+    "passed": 30,
+    "planner_invocations": 8,
+    "cache_hits": 15,
+    "cache_hit_rate_among_answered": 1.0,
+    "latency_ms": {
+      "p50": 6.2055,
+      "p95_nearest_rank": 21.807,
+      "max": 39.606
+    }
+  },
+  "status_and_oracle_results_stable": true,
+  "audit_jsonl": "docs/learning/s4-v3-semantic-cache-2026-12-08-r8.audit.jsonl",
+  "audit_sha256": "7e979db52beacbc5e3b415a4726c60bad245b240425839ea6749fd8fb38f6df5",
+  "sample_boundary": "30 frozen synthetic S4 v3 cases; deterministic RulePlanner, SQLite and independent SQL oracle. No LLM cost or model-latency effect was measured."
+}

@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.routing import APIRoute
 
 from insightpilot.agent import InsightPilot
-from insightpilot.api import AnalysisRequest, create_app
+from insightpilot.api import AnalysisRequest, LazyDefaultApp, create_app
 from insightpilot.query_engine import SQLiteQueryEngine
 from insightpilot.run_store import RunStore
 from insightpilot.runner import QueryExecutionError, QueryTimeoutError
@@ -42,6 +42,12 @@ class TenantCaptureEngine:
 
 
 class ApiTenantIdentityTests(unittest.TestCase):
+    def test_default_asgi_app_is_unbuilt_at_module_import(self):
+        from insightpilot import api
+
+        self.assertIsInstance(api.app, LazyDefaultApp)
+        self.assertIsNone(api.app._application)
+
     def test_failure_trace_classifies_safe_layers_without_raw_sql_or_tenant(self):
         database = Path(__file__).resolve().parents[1] / "data" / "insightpilot-s0.sqlite"
         engine = TenantCaptureEngine(database)

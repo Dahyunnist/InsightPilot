@@ -2,7 +2,7 @@
 
 本地、只读的零售分析 Agent 原型。支持退款指标、campaign 归因与合成营销净 ROI；要求明确日历日期。
 
-电商退款率与营销 ROI 是财务决策指标，必须固定分子、分母、日期窗和数据版本，结果还要能复核。自由 Text-to-SQL 会让退款订单率与退款金额率口径混淆，也可能跨租户读数、泄露 PII 或执行写操作；临时拼出的 SQL 难以稳定审计和重放。InsightPilot 因此只让模型选择登记指标和维度，再由模板编译 SQL；SQLGlot AST 白名单、SQLite 只读授权、2 秒超时和 250,000 VM 指令预算共同拦截越权与超耗。50,000 单均为固定种子的合成订单，不是客户数据或生产效果证明。
+电商退款率与营销 ROI 是财务决策指标，必须固定分子、分母、日期窗和数据版本，结果还要能复核。自由 Text-to-SQL 会让退款订单率与退款金额率口径混淆，也可能跨租户读数、泄露 PII 或执行写操作；临时拼出的 SQL 难以稳定审计和重放。InsightPilot 因此只让模型选择登记指标和维度，再由模板编译 SQL；SQLGlot AST 白名单、SQLite 只读授权、2 秒超时和 250,000 条 SQLite 虚拟机指令预算共同拦截越权与超耗。固定全年 campaign attribution 模板单独限 1,000,000 步，仍受 2 秒超时约束。50,000 单均为固定种子的合成订单，不是客户数据或生产效果证明。
 
 ## 启动
 
@@ -36,13 +36,15 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m insightpilot.cli "2026-10-05 到 2026-10-11 各品类批准退款金额贡献度是多少？"
 ```
 
-回答带指标公式、日期区间、数据版本、参数化 SQL、结果行和独立汇总复核。所有 SQL 来自本地模板；模型只抽取结构化计划。SQLGlot AST 白名单、SQLite authorizer、只读 URI、`query_only`、2 秒执行上限、250,000 条 SQLite 虚拟机指令预算与 100 行上限共同约束查询。兼容历史多域数据和小型 S7 夹具时保留 20 倍扫描额度；新的 50,000 单 S4 v3 基准严格使用 250,000 步。
+回答带指标公式、日期区间、数据版本、参数化 SQL、结果行和独立汇总复核。所有 SQL 来自本地模板；模型只抽取结构化计划。SQLGlot AST 白名单、SQLite authorizer、只读 URI、`query_only`、2 秒执行上限、250,000 条 SQLite 虚拟机指令预算与 100 行上限共同约束查询。固定全年 campaign attribution 模板单独限 1,000,000 步，仍受 2 秒上限约束。兼容历史多域数据和小型 S7 夹具时保留 20 倍扫描额度；新的 50,000 单 S4 v3 基准仍使用 250,000 步。
 
 当前会澄清相对日期、模糊退款率和多指标问题；会拒绝写请求与个人信息请求。固定数据只有 30 单和 32 条退款，不能代表真实企业数据。扫描预算按 SQLite 虚拟机指令计，不是物理磁盘字节数。
 
 API 绑定 `127.0.0.1:8000`，提供 `POST /analysis`、`GET /runs/{id}`、`POST /runs/{id}/cancel`、`GET /health`。MCP 使用独立 loopback 端口 `127.0.0.1:8001/mcp`，暴露分析工具和指标/契约资源。API 与 MCP 按检索到的指标检查 `refund:read` 或 `marketing:read` scope。配置 `INSIGHTPILOT_API_TOKEN`、`INSIGHTPILOT_API_SCOPES=refund:read,refund:cancel,marketing:read`，可选 `INSIGHTPILOT_API_REGION=华东`。未配置 token 时仅供本机 loopback 开发；不要改成公网监听。
 
 运行记录持久化到 `data/insightpilot-runs.sqlite`，保留 90 天，可用 `INSIGHTPILOT_RUN_RETENTION_DAYS` 调整。记录保存问题哈希、常见手机号/邮箱/身份证的脱敏文本，以及结果中的指标版本、SQL、参数、数据版本和复核证据；不保存原始问题。重启时未完成任务标记为 `interrupted`。进程内并发默认上限 8，SQL 执行可取消；模型 HTTP 请求只受 `LLM_TIMEOUT_SECONDS` 限制，取消会在模型返回后生效。
+
+2026-12-09 Codex 宿主在 Linux 容器、`--network none` 下复验 `tests.test_s6_runtime`，14 tests 在 1.507 秒内通过，含 marketing scope API 测试。证据绑定 checkout `a96a15e`、镜像 `insightpilot-ip3-compose-api-probe:latest`（digest `sha256:87b8a70ce79171b0641fc69dead4f04d0e65a6f76143d7968361d8fc35b756de`）；完整命令见 [S6 学习记录](docs/learning/stage-S6.md)。测试使用合成 SQLite 与进程内 TestClient，不是宿主 TCP、PostgreSQL 或生产认证验收。Windows Python 3.14.5 的 TestClient 运行仍卡在 Proactor `socketpair` 初始化；最小 asyncio 复现相同阻塞。
 
 API 与 MCP 服务需在两个终端分别启动：
 
@@ -67,6 +69,18 @@ S4 的 16/16 是历史结果：12 次正常回答调用模型；2 次澄清与 2
 各指标现在提供定义版本、生效日、粒度、来源表与字段血缘、适用维度、访问范围和来源文档。MCP `metrics://refund-catalog` 返回同一版本化目录。规划器把检索到的指标元数据按需注入；执行前校验维度符合该指标语义契约。未定义的 `refund_event_rate` 保持禁用，模糊“退款率”继续澄清。API/MCP 的 Bearer scope 与地区约束见 S6。
 
 IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数据，以及合成营销 ROI 指标。运行 `python -m data.multidomain_seed` 生成 `data/insightpilot-multidomain.sqlite`；ROI 公式、费用事件去重、退款撤销、UTC 边界和未归因口径见 [多域数据契约](docs/enterprise-data-contract.md)。`python -m data.build_marketing_roi_holdout` 冻结开发/测试题与独立 gold。当前这些小集合用于离线口径回归，不是模型能力估计。
+
+### 声明式语义配置与缓存
+
+`config/semantic_model.yaml` 是受严格校验的 JSON 子集 YAML，集中声明表字段白名单、必需 schema、已批准 join、地区别名、指标结果单位和查询模板。加载器返回独立副本；Agent 与规划器也会复制并重验注入配置。SQLite 在引擎创建时按 `data_meta.data_version` 校验当前可用指标的表与 lineage 字段；API startup 以只读 reader 角色校验 PostgreSQL schema，其他入口在首次租户只读事务中校验。schema 不符会在服务接收查询前失败。`refund_amount_by_status`、`approved_refund_event_amount`、`approved_refund_amount`、`approved_refund_amount_rate`、`approved_refund_amount_contribution`、`approved_refund_order_counts`、`approved_refund_cohort_summary`、`approved_refund_order_rate` 和 `approved_refund_campaign_attribution` 现使用受限 YAML 声明式 AST；11/11 指标均由 `config/semantic_model.yaml` 提供受校验模板：9 个使用声明式 AST，`inventory_turnover` 与 `marketing_net_roi` 使用逐项审阅的静态 SQL 维度变体。静态 SQL 保留字段、表、函数和只读 AST 校验；默认 AST 上限仍为 500，审阅模板最多 600。AST 支持白名单 JOIN、绑定过滤、受控 UTC 日/月维度、空值策略、多列聚合（含 COUNT DISTINCT）、订单粒度 rollup、加权 SUM 和总量份额；退款金额率按订单先聚合，避免多退款重复计入实付金额；贡献率和活动归因按全组金额归一，缺失 attribution 进入“未归因”组。声明式结果由 SQLite 只读源行 Python oracle 独立校验；PostgreSQL 仅在其 tenant 数据版本/指纹匹配 SQLite 参考库时通过同一 oracle，否则 fail closed。
+
+2026-12-09 宿主报告验证了 `inventory_turnover` YAML SQL 变体及非 reviewed SQL 的 `refund_amount_by_status` 声明式 JOIN；两个合成 tenant 的 SQLite/PostgreSQL 结果严格匹配独立 Python oracle。JOIN r1 绑定 source SHA `6269a8d`，工作树 dirty。r2 在提交 `144d5ef` 后加入 orders/refunds RLS 负例。r3 修复 PowerShell Docker 前置检查：不再把原生 stderr 重定向到 `$null`，并把 runner SHA 写入报告。r3 绑定 source SHA `144d5ef`、verifier SHA `1fd6d82f9a66145d3c2c42bd4dc041e11d7699c5800b136579826380acb2cb29`；runner SHA 见报告。跨租户和缺 tenant context 的订单/退款可见计数均为 0；JOIN 与独立 oracle 严格相等。随机 Compose 项目清理后容器/网络为 0，未删卷。见 [声明式 JOIN r3 parity](reports/ip1-semantic-join-postgres-host-2026-12-09-r3.json) 和 [清理报告](reports/ip1-semantic-join-postgres-host-2026-12-09-r3.cleanup.json)。另有 `marketing_net_roi` 审阅 SQL parity，见下方报告。结果只适用于微型合成 fixture，不证明完整业务指标、生产数据或性能。2026-12-08 报告绑定迁移前模型哈希，仅留作历史记录。图表单位由指标合同驱动；混合单位结果不生成单值图表。添加配置不能绕过 schema、字段血缘、SQL AST 或结果复核门控。
+
+`SemanticPlanCache` 按规范化问题、租户、scope、授权地区、数据版本/指纹和目录版本隔离，带 TTL 与容量上限。缓存命中仍重新检查权限、编译并执行只读 SQL。可通过 `INSIGHTPILOT_TRACE_JSONL` 输出固定字段审计记录：`trace_id`、受限的 `user_role`、`matched_metric`、`compiled_sql_hash`、`cache_hit`、`row_count`、`latency_ms`；不写问题、SQL 原文或结果。
+
+提交 `3a72914` 后再次运行 PostgreSQL 合成 parity：`inventory_turnover`、`marketing_net_roi` 与 `refund_amount_by_status` 均与对应 SQLite/独立 oracle 严格匹配；orders/refunds RLS、只读角色和隔离清理通过。报告绑定该 source SHA 且 `source_worktree_dirty=true`，不代表干净工作树构建；模型调用为 0，两个合成 tenant。PostgreSQL schema 只在合成 fixture 验证，未在生产数据库验收；该报告不证明性能或生产结论。见 [r4 parity](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.json) 与 [r4 cleanup](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.cleanup.json)。
+
+S4 v3 语义缓存 r16 于 2026-12-09 按当前语义配置重跑 30 道冻结合成题，冷/热各 30/30；报告绑定 blind、gold、50,000 单数据库、数据指纹、evaluator、agent、验证器、SQL 编译器、查询引擎、执行器与语义配置的 SHA-256，以及脱敏审计哈希。冷态规划器调用 23 次，热态 8 次；15 个已回答用例全部命中缓存。r16 单次本机 P95 为 39.537/39.933 ms；单次样本不证明稳定延迟收益。r16 通过。报告明确 0 模型调用、观测模型成本 USD 0、成本节省未测量；这是 RulePlanner/SQLite 确定性回归，不是模型盲测或生产性能测试。旧 r2-r15 报告均保留；r16 报告与脱敏审计见[语义缓存 r16 报告](docs/learning/s4-v3-semantic-cache-2026-12-09-r16.json)及[审计记录](docs/learning/s4-v3-semantic-cache-2026-12-09-r16.audit.jsonl)。IP-2 当前目录审计记录 11 个指标、0 次模型调用，见[IP-2 目录审计 r6](docs/learning/ip2-metric-catalog-audit-2026-12-09-r6.json)。
 
 ## S7 企业合成基准与归因
 
@@ -96,7 +110,7 @@ S14 v3 三轮结果为 33/33，含 12 次正确数值模型回答；题目级 Wi
 
 运行 `.venv/Scripts/python -m insightpilot.strategy_experiment`，从配对消融估计检索动作奖励，用 B03 冻结评估。当前训练偏向语义检索，但冻结集没有胜过固定检索基线；不支持 Agentic-RL 声明。详见 [S9 学习记录](docs/learning/stage-S9.md) 和 [策略报告](reports/strategy-experiment.json)。
 
-IP-3 有两次宿主矩阵记录。自动化报告绑定代码提交 `7b35444`：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、预期限流 12/20，未出现 503，P95 分别为 199.494、199.769、222.405 ms。最新复测绑定代码提交 `489d5f6`，状态为用户终端回报：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、12/20 因 `concurrency_limit` 返回 429，未出现 503。P95 分别为 217.501、219.483、297.175 ms；并发 20 的 P95 含 429 响应。该次同时通过取消终态、PostgreSQL 故障恢复、重启恢复和三个专用 Compose 项目清理；26 个请求 ID 均匹配。该次报告由用户终端输出归档，未在本工作树独立复核。两次均为合成数据、固定本地 planner、0 模型/API 调用；单次本机突发不代表生产 SLA 或持续吞吐。详见[自动化矩阵报告](reports/ip3-reliability-matrix-2026-12-02-r5.json)与[最新用户宿主摘要](reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json)。
+IP-3 有两次宿主矩阵记录。自动化报告绑定代码提交 `7b35444`：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、预期限流 12/20，未出现 503，P95 分别为 199.494、199.769、222.405 ms。最新复测绑定代码提交 `489d5f6`，状态为用户终端回报：并发 1/5 分别成功 1/1、5/5；并发 20 成功 8/20、12/20 因 `concurrency_limit` 返回 429，未出现 503。P95 分别为 217.501、219.483、297.175 ms；并发 20 的 P95 含 429 响应。该次同时通过取消终态、PostgreSQL 故障恢复、重启恢复和三个专用 Compose 项目清理；26 个请求 ID 均匹配。该次报告由用户终端输出归档，未在本工作树独立复核。2026-12-07 本工作树又独立运行专用 PostgreSQL 服务故障验收：连接终止后连接池恢复；数据库关闭期间 API 仍健康，分析以 502/`database_execution` 持久化失败，同键重放复用原 run ID，planner 未再次调用；数据库恢复后只读请求成功，复用缓存计划。合成 fixture、固定 planner、外部模型调用为 0，容器/网络清理通过、卷保留。详见[PostgreSQL 宿主故障验收](reports/ip3-postgres-service-outage-2026-12-07.json)。所有本机矩阵均不代表生产 SLA 或持续吞吐；并发数据见[自动化矩阵报告](reports/ip3-reliability-matrix-2026-12-02-r5.json)与[最新用户宿主摘要](reports/ip3-reliability-matrix-2026-12-02-r6-user-host.json)。
 
 
 S4 v3 最新已归档五轮确定性重复基线：每轮 30/30、数值 oracle 15/15；P95（ms）为 21.171, 22.071, 22.794, 22.287, 22.291，评测器源码 SHA-256 为 `4dcef7d286590c049d9c3a00f1cd2bc96600d633e92ee5aef51803305ac8e01f`。每轮执行 15 次只读数值查询；最高采样 VM 步数下界 216,000/250,000，无超时或 VM 预算拦截。这里的零拦截表示五轮样本未超限；超时和 VM 超限拒绝另由 [边界测试](tests/test_query_engine_contract.py) 使用合成夹具验证。固定 50,000 单数据质量核查无孤儿退款、超额批准退款、异常归因权重；498 单无归因是合成数据预设边界。同一合成集重复运行不构成模型能力或生产 SLA 证据。运行 `python scripts/reproduce_s4_v3_rule.py` 可在系统临时目录重建数据并运行五轮，聚合 JSON 输出到 stdout，不读取仓库 `.tmp/`，也不覆盖已提交报告。如需保存结果，`--output` 必须指向新路径；该选项会覆盖已存在文件。详见 [最新五轮聚合报告](reports/s4-v3-rule-repeatability-2026-12-02-r3.json)。
@@ -109,3 +123,7 @@ IP-4 S4 v3 真实模型评测已完成：冻结 30 题运行 5 轮，每轮 30 �
 当前证据范围：50,000 单是固定 seed 的合成数据；S4 v3 是独立 30 题安全/预算边界集，五轮模型对照每轮 26/30 通过。现有真实模型检索对照来自另一套 IP-4 冻结 22 题：开启检索 21/22，关闭检索 10/22，42 次请求，峰值估价 `$0.0401622`；只描述该题集。不能把这 22 题当作 S4 v3 的前 22 题，也不能拼成 30 题模型评测。
 
 假设另开 8 题补充评测，现有单题最多 2 次请求、每次最多 4,000 输入 token（按 4,000 bytes 保守折算）和 960 输出 token，最多 16 次；按 DeepSeek Flash 峰价 `$0.30/$1.20` 每百万输入/输出 token，预留上界 `$0.037632`，按 `$1=¥7.5` 保守折算为 `¥0.28224`。价格见[官方定价](https://api-docs.deepseek.com/quick_start/pricing/)；折算假设高于 CFETS 2026-12-02 中间价 6.7079（[来源](https://www.chinamoney.org.cn/english/bmkcpr/index.html?tab=2)）。单题 30 秒上限给出 8 题 240 秒的模型等待界，另有 15 秒余额查询上限；它不构成端到端 10 分钟硬保证。现有 runner 只执行冻结的 30 题×5 轮，未提供 8 题子集模式；预检也没有当前供应商余额，项目账本时间戳未知。因此本轮未发送推理请求，补跑条件未满足；该检索消融证据仍限于上述 22 题。
+
+### YAML 营销指标 PostgreSQL parity（2026-12-09）
+
+`marketing_net_roi` 审阅 SQL 在两个独立合成租户上与 SQLite 结果逐行一致，并匹配独立 Python oracle；RLS 探针确认无跨租户活动或费用行，缺租户上下文时无行可见。专用 PostgreSQL 容器和网络已清理，临时卷未删除。复现报告：[营销 ROI PostgreSQL parity](reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json)。测试范围是小型合成 fixture，不表示生产数据、性能或泛化结果。

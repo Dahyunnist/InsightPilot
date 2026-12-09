@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "project": "insightpilot-ip1-parity-782a3fbc17e941b0a6c744f3fe556140",
+  "compose_down_exit_code": null,
+  "empty_resources_verified": true,
+  "container_check": "passed",
+  "container_count": 0,
+  "network_check": "passed",
+  "network_count": 0,
+  "volumes_removed": false
+}

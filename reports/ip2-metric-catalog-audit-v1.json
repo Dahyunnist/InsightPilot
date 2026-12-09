@@ -2,7 +2,7 @@
   "report_version": 1,
   "status": "passed",
   "catalog_version": "insightpilot-semantic-catalog-v3",
-  "catalog_sha256": "6836c3dbabd674287a732eb243456aee121005c60e71ab67eed4b933c8662c56",
+  "catalog_sha256": "5175964018ad9a33ebf144ffe5c21ed1bea8d098f37311746cf034f7522f82d0",
   "known_data_versions": [
     "insightpilot-enterprise-v1",
     "insightpilot-inventory-v1",
@@ -40,11 +40,13 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.region",
         "orders.channel",
         "products.category",
+        "products.product_id",
         "refunds.order_id",
         "refunds.refunded_at",
         "refunds.amount_cents",
@@ -85,10 +87,12 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.region",
         "orders.channel",
+        "products.product_id",
         "products.category",
         "refunds.order_id",
         "refunds.amount_cents",
@@ -129,11 +133,13 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.paid_amount_cents",
         "orders.region",
         "orders.channel",
+        "products.product_id",
         "products.category",
         "refunds.order_id",
         "refunds.amount_cents",
@@ -175,11 +181,18 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.ordered_at",
+        "orders.status",
+        "orders.region",
+        "refunds.order_id",
         "refunds.amount_cents",
         "refunds.status",
         "refunds.refunded_at",
         "refunds.recorded_at",
+        "campaign_attributions.order_id",
+        "campaign_attributions.campaign_id",
         "campaign_attributions.weight",
+        "campaigns.campaign_id",
         "campaigns.campaign_name"
       ],
       "valid_dimensions": [
@@ -323,11 +336,13 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.region",
         "orders.channel",
         "products.category",
+        "products.product_id",
         "refunds.order_id",
         "refunds.status"
       ],
@@ -417,7 +432,7 @@
         "campaign_spend_events.revision",
         "campaign_spend_events.recorded_at",
         "campaign_spend_events.event_status",
-        "data_meta.snapshot_at"
+        "data_meta.value"
       ],
       "valid_dimensions": [
         "campaign"

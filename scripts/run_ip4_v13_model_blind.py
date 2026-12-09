@@ -30,6 +30,16 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def sha_text(path: Path) -> str:
+    content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
+def sha_jsonl(path: Path) -> str:
+    content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
 def check_provider_balance(api_key: str, origin: str, requirement: dict) -> dict:
     request = Request(origin + "/user/balance", headers={"Authorization": "Bearer " + api_key,
                                                            "Accept": "application/json"}, method="GET")
@@ -126,8 +136,8 @@ def main() -> None:
     baseline_path = ROOT / "reports/ip4-v13-rule-baseline.json"
     if lock["status"] != "frozen_pre_model":
         raise SystemExit("v13 preregistration is not pre-model; no request sent")
-    if (sha(blind_path) != lock["artifacts"]["blind_sha256"] or
-            sha(gold_path) != lock["artifacts"]["gold_sha256"] or
+    if (sha_jsonl(blind_path) != lock["artifacts"]["blind_sha256"] or
+            sha_jsonl(gold_path) != lock["artifacts"]["gold_sha256"] or
             sha(manifest_path) != lock["artifacts"]["manifest_sha256"] or
             sha(seal_path) != lock["artifacts"]["gold_seal_sha256"]):
         raise SystemExit("frozen v13 artifact hash mismatch; no request sent")
@@ -150,7 +160,8 @@ def main() -> None:
         "config_runtime_sha256": ROOT / "insightpilot/config.py",
         "requirements_sha256": ROOT / "requirements.txt",
     }
-    if any(sha(path) != lock["artifacts"][key] for key, path in expected_hashes.items()):
+    if any((sha_text(path) if key == "requirements_sha256" else sha(path))
+           != lock["artifacts"][key] for key, path in expected_hashes.items()):
         raise SystemExit("registered scorer, planner, runner, builder, or baseline changed; no request sent")
     if (platform.python_version() != lock["python_version"] or
             platform.python_implementation() != lock["python_implementation"]):

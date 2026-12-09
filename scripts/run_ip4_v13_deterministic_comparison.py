@@ -22,6 +22,11 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _sha_jsonl(path: Path) -> str:
+    content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(content).hexdigest()
+
+
 def _arm_summary(rows: list[dict], gold_by_id: dict[str, dict], *, verifier: bool) -> dict:
     failures = []
     answerable_passed = answerable_total = guard_passed = guard_total = 0
@@ -90,8 +95,8 @@ def run(database: Path = DEFAULT_DATABASE, output: Path | None = DEFAULT_OUTPUT,
     source_v13 = bundle_manifest.get("source_v13", {})
     frozen_hashes = {
         "manifest_sha256": _sha(source_manifest_path),
-        "blind_sha256": _sha(source_blind_path),
-        "gold_sha256": _sha(source_gold_path),
+        "blind_sha256": _sha_jsonl(source_blind_path),
+        "gold_sha256": _sha_jsonl(source_gold_path),
     }
     if (source_v13.get("manifest_sha256") != frozen_hashes["manifest_sha256"]
             or source_v13.get("blind_sha256") != frozen_hashes["blind_sha256"]

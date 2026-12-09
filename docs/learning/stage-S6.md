@@ -92,3 +92,15 @@ API 增加 `Idempotency-Key`、每分钟请求上限、固定 worker 池和请�
 ```
 
 新增测试覆盖幂等重放/冲突、速率限制、504 后合作式取消与 worker 回收。PostgreSQL 连接池、Compose/OTel 部署及真实数据库中断/跨租户验收仍未完成；不得把 SQLite 离线结果当作 PostgreSQL 验收。
+
+## 2026-12-09 Linux 容器复验
+
+Codex 宿主本轮实际执行以下命令，输出 `Ran 14 tests in 1.507s`、`OK`；包含 `test_api_requires_marketing_scope_for_marketing_roi`：
+
+```powershell
+docker run --rm --network none -e PYTHONPATH=/workspace -v E:\job\insightpilot-ip3-manifest-release:/workspace -w /workspace insightpilot-ip3-compose-api-probe:latest python -m unittest tests.test_s6_runtime -v
+```
+
+证据绑定 checkout HEAD `a96a15e` 和镜像 digest `sha256:87b8a70ce79171b0641fc69dead4f04d0e65a6f76143d7968361d8fc35b756de`。容器使用 `--rm` 退出；镜像和依赖未更改。此处记录为 Codex 宿主执行结果，未在 Windows 工作树独立复跑。
+
+Windows 项目 Python 3.14.5 的同一 TestClient 测试仍会卡在 Proactor `socketpair` 初始化；最小 `asyncio.run(asyncio.sleep(0))` 复现相同栈。该限制属于此 Windows 运行环境，不能据此判产品测试失败。Linux 结果只证明该容器中的合成 S6 HTTP 请求/响应语义；`--network none` 下没有外部模型访问，不证明宿主 TCP、PostgreSQL 或生产认证部署。

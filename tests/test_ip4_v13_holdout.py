@@ -153,8 +153,9 @@ class IP4V13HoldoutTests(unittest.TestCase):
                             hashlib.sha256((ROOT / "insightpilot/enterprise_evaluate.py").read_bytes()).hexdigest())
         self.assertNotEqual(lock["artifacts"]["agent_runtime_sha256"],
                             hashlib.sha256((ROOT / "insightpilot/agent.py").read_bytes()).hexdigest())
+        requirements = (ROOT / "requirements.txt").read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.assertEqual(lock["artifacts"]["requirements_sha256"],
-                         hashlib.sha256((ROOT / "requirements.txt").read_bytes()).hexdigest())
+                         hashlib.sha256(requirements).hexdigest())
 
 
 if __name__ == "__main__":

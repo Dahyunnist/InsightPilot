@@ -84,7 +84,8 @@ def test_cli_rejects_lock_replacement_and_invalid_lock_schema(tmp_path):
 
 
 def test_result_digest_rejects_forged_and_truncated_values_without_candidate_files():
-    lock = load_lock(ROOT / "reports/ip4-v14-offline-only-lock-2026-11-15.json")
+    lock = json.loads((ROOT / "reports/ip4-v14-offline-only-lock-2026-11-15.json")
+                      .read_text(encoding="utf-8"))
     expected = lock["canonical_payload_sha256"]
     report = {
         "schema_version": 1,

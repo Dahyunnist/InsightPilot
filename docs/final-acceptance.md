@@ -1,5 +1,7 @@
 # 最终验收与复现
 
+> 历史验收快照：正文中的测试数、IP-3/IP-4 状态截至 2026-11-14，不代表当前 HEAD。后续证据按阶段追加；当前语义层与营销 PostgreSQL parity 状态见 [S5 阶段记录](learning/stage-S5.md) 和 [README](../README.md)。
+
 ## 一条命令
 
 在项目根目录运行：

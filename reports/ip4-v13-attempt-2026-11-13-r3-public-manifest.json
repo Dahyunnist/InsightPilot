@@ -27,7 +27,7 @@
     "lock_sha256": null
   },
   "budget": {
-    "cap_usd": 5.0,
+    "cap_usd": 15.0,
     "spent_usd": 0.0,
     "reserved_usd": null,
     "remaining_after_reserve_usd": null,
@@ -123,15 +123,15 @@
     }
   },
   "source_artifacts": {
-    "attempt_manifest_sha256": "55522987998e648701537bc01d69c3617bf8048a9300ebe8e444adc52cd20f13",
+    "attempt_manifest_sha256": "e0ea7837f93e34a8c4acfc32210f944d890746d8f8233b37fccd50fa7f8c8d56",
     "preregistration_sha256": "4f4a4e405fe087b3fbdd5f3b9bb9215d8b77e8bd33ac1897b9cab986b572fe23",
     "question_sha256": "c7c8ecdd498cdaae44e7744457b54a2ade850c47e0340f5d3acb66c4f33bfa66",
     "gold_sha256": "f10959a4be664a69f39d6ff3079b6d3d93705e310e09be5abdc6c2b0fe335df2",
-    "ledger_sha256": "ab00910af84bf14038790e79f350be8054b707443bdf997b82d543c2feaa6b25",
+    "ledger_sha256": "d176358c850b60b429338d719fcb756f51d0361ae0f5531ba64dfa077c1f2cca",
     "attempt_path": "reports/ip4-v13-attempt-manifest-2026-11-13-r3.json"
   },
-  "normalizer_sha256": "3e4d2b366392f09c8b27aa36c3d6423c04979a8b495157c28a562f0469a5c752",
-  "schema_sha256": "9af957b8fdd527e8b184266e3e324d66edec22136fd516b9f04d2d94881622fd",
+  "normalizer_sha256": "608b25914de1448d49665f288f75ed6d9c6995addfd4facc5d9900fee4d2bf24",
+  "schema_sha256": "557746bb34a8c5f83d3c7c0fe992792a40fb1d3dbfa527a5807864af30a7e99d",
   "blocked_fields": [
     "budget.remaining_after_reserve_usd",
     "budget.reserved_usd",

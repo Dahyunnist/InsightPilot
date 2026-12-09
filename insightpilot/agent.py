@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import re
 import hashlib
+from copy import deepcopy
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Event
 
-from .metrics import METRICS, REGION_VALUES, get_metric
+from .metrics import metrics_from_semantic_model
 from .planner import NeedsClarification, OpenAICompatiblePlanner, PlanError
 from .query_engine import QueryEngine, SQLiteQueryEngine
 from .runner import QueryCancelledError, QueryExecutionError
+from .semantic_cache import SemanticPlanCache
+from .semantic_model import load_semantic_model, validate_semantic_model
 from .sql import compile_query
 from .tracing import finish_analysis_span, get_tracer, set_span_attribute, start_span, write_jsonl_trace
 from .verification import verify_result
@@ -21,11 +24,13 @@ from .verification import verify_result
 _DEFAULT_TRACER = object()
 
 
-def _visualization(plan, rows: list[dict]) -> dict | None:
+def _visualization(plan, rows: list[dict], result_unit: str) -> dict | None:
     if plan.dimension is None or not rows:
         return None
     if "value" in rows[0]:
-        value_key, unit = "value", "ratio"
+        if result_unit == "mixed":
+            return None
+        value_key, unit = "value", result_unit
     elif "amount_cents" in rows[0]:
         value_key, unit = "amount_cents", "cents"
     else:
@@ -55,12 +60,19 @@ def _preflight(question: str) -> dict | None:
 class InsightPilot:
     def __init__(self, planner: OpenAICompatiblePlanner, database_path: Path, *,
                  query_engine: QueryEngine | None = None, tenant_id: str | None = None,
-                 tracer=_DEFAULT_TRACER):
+                 tracer=_DEFAULT_TRACER, semantic_model: dict | None = None):
         self.planner = planner
+        source_model = load_semantic_model() if semantic_model is None else semantic_model
+        self.semantic_model = validate_semantic_model(deepcopy(source_model))
+        self.metric_catalog = metrics_from_semantic_model(self.semantic_model)
+        self.region_values = tuple(self.semantic_model["dimensions"].get("region", {}).get("values", ()))
+        if hasattr(self.planner, "configure_semantic_model"):
+            self.planner.configure_semantic_model(self.semantic_model)
         self.database_path = database_path
         self.query_engine = query_engine or SQLiteQueryEngine(database_path)
         self.tenant_id = tenant_id or getattr(self.query_engine, "tenant_id", None)
         self.tracer = get_tracer("insightpilot.agent") if tracer is _DEFAULT_TRACER else tracer
+        self.semantic_cache = SemanticPlanCache()
 
     def _failure_detail(self, exc: Exception, *, stage: str, sql: str | None = None,
                         parameter_count: int | None = None, tenant_id: str | None = None) -> dict:
@@ -91,18 +103,21 @@ class InsightPilot:
         }
 
     def analyze(self, question: str, *, run_id: str | None = None, cancel_event: Event | None = None,
-                authorized_region: str | None = None, tenant_id: str | None = None) -> dict:
+                authorized_region: str | None = None, tenant_id: str | None = None,
+                permission_scope: tuple[str, ...] = ()) -> dict:
         run_id = run_id or str(uuid.uuid4())
         write_jsonl_trace("analysis.started", run_id=run_id, stage="preflight")
         try:
             if self.tracer is None:
                 result = self._analyze_with_metadata(question, run_id=run_id, cancel_event=cancel_event,
-                                                     authorized_region=authorized_region, tenant_id=tenant_id)
+                                                     authorized_region=authorized_region, tenant_id=tenant_id,
+                                                     permission_scope=permission_scope)
             else:
                 with start_span(self.tracer, "insightpilot.agent.run") as span:
                     set_span_attribute(span, "insightpilot.run.id", run_id)
                     result = self._analyze_with_metadata(question, run_id=run_id, cancel_event=cancel_event,
-                                                         authorized_region=authorized_region, tenant_id=tenant_id)
+                                                         authorized_region=authorized_region, tenant_id=tenant_id,
+                                                         permission_scope=permission_scope)
                     set_span_attribute(span, "insightpilot.run.id", str(result.get("run_id", run_id)))
                     finish_analysis_span(span, result)
         except Exception as exc:
@@ -113,12 +128,22 @@ class InsightPilot:
         write_jsonl_trace("analysis.completed", run_id=run_id,
                           stage=result.get("stage") or "answer", status=result.get("status"),
                           failure_category=failure.get("category"))
+        sql_text = result.get("sql")
+        write_jsonl_trace(
+            "analysis.audit", run_id=run_id,
+            user_role="tenant_scoped" if tenant_id or self.tenant_id else "local",
+            matched_metric=(result.get("metric") or {}).get("id"),
+            compiled_sql_hash=hashlib.sha256(sql_text.encode("utf-8")).hexdigest() if sql_text else None,
+            cache_hit=bool(result.get("cache_hit", False)), row_count=len(result.get("rows", [])),
+            latency_ms=result.get("elapsed_ms"),
+        )
         return result
 
     def _analyze_with_metadata(self, question: str, *, run_id: str | None = None,
                                cancel_event: Event | None = None,
                                authorized_region: str | None = None,
-                               tenant_id: str | None = None) -> dict:
+                               tenant_id: str | None = None,
+                               permission_scope: tuple[str, ...] = ()) -> dict:
         started = time.perf_counter()
         for attribute, value in (("last_call_usage", None), ("last_call_count", 0),
                                  ("last_calls", []), ("last_call_latency_ms", None),
@@ -126,7 +151,8 @@ class InsightPilot:
             if hasattr(self.planner, attribute):
                 setattr(self.planner, attribute, value)
         result = self._analyze(question, run_id=run_id, cancel_event=cancel_event,
-                               authorized_region=authorized_region, tenant_id=tenant_id)
+                               authorized_region=authorized_region, tenant_id=tenant_id,
+                               permission_scope=permission_scope)
         result["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 3)
         result["model_usage"] = getattr(self.planner, "last_call_usage", None)
         result["model_latency_ms"] = getattr(self.planner, "last_call_latency_ms", None)
@@ -162,12 +188,14 @@ class InsightPilot:
         return result
 
     def _analyze(self, question: str, *, run_id: str | None = None, cancel_event: Event | None = None,
-                 authorized_region: str | None = None, tenant_id: str | None = None) -> dict:
+                 authorized_region: str | None = None, tenant_id: str | None = None,
+                 permission_scope: tuple[str, ...] = ()) -> dict:
         run_id = run_id or str(uuid.uuid4())
         denied = _preflight(question)
         if denied:
             return {"run_id": run_id, **denied}
         trusted_tenant_id = tenant_id or self.tenant_id
+        reference_identity_verified = False
         try:
             dataset_version, data_fingerprint = self.query_engine.read_data_identity(tenant_id=trusted_tenant_id)
             if self.query_engine.backend_name != "sqlite":
@@ -179,13 +207,21 @@ class InsightPilot:
                             "message": "PostgreSQL 与独立 SQLite 复核数据指纹不一致。",
                             "failure_detail": {"layer": "schema", "category": "data_identity_mismatch",
                                                "backend": "postgresql", "tenant_context": "bound"}}
+                reference_identity_verified = True
         except QueryExecutionError as exc:
             return {"run_id": run_id, "status": "failed", "stage": "dataset",
                     "planning_skipped": True, "message": str(exc),
                     "failure_detail": self._failure_detail(exc, stage="dataset", tenant_id=trusted_tenant_id)}
+        cache_scope = {"tenant_id": trusted_tenant_id, "permission_scope": permission_scope,
+                       "authorized_region": authorized_region, "data_version": dataset_version,
+                       "data_fingerprint": data_fingerprint,
+                       "catalog_version": self.semantic_model["catalog_version"]}
+        plan = self.semantic_cache.get(question, **cache_scope)
+        cache_hit = plan is not None
         try:
-            with start_span(self.tracer, "insightpilot.agent.planning"):
-                plan = self.planner.plan(question)
+            if plan is None:
+                with start_span(self.tracer, "insightpilot.agent.planning"):
+                    plan = self.planner.plan(question)
         except NeedsClarification as exc:
             result = {"run_id": run_id, "status": "clarify", "message": str(exc), "choices": exc.choices}
             if exc.reason is not None:
@@ -194,7 +230,7 @@ class InsightPilot:
         except PlanError as exc:
             return {"run_id": run_id, "status": "failed", "stage": "planning", "message": str(exc),
                     "failure_detail": self._failure_detail(exc, stage="planning", tenant_id=tenant_id)}
-        if plan.region is not None and plan.region not in REGION_VALUES:
+        if plan.region is not None and plan.region not in self.region_values:
             return {"run_id": run_id, "status": "failed", "stage": "planning",
                     "reason": "invalid_region_filter", "message": "地区筛选值不在已知数据目录中。",
                     "failure_detail": {"layer": "plan", "category": "invalid_region",
@@ -207,11 +243,14 @@ class InsightPilot:
             plan = type(plan)(plan.metric_id, plan.start_date, plan.end_date, authorized_region,
                               plan.dimension, plan.periods, plan.metric_version)
         try:
-            metric = get_metric(plan.metric_id, plan.metric_version)
-            if metric.definition_version != METRICS[plan.metric_id].definition_version:
+            metric = self.metric_catalog.get(plan.metric_id)
+            if metric is None:
+                raise KeyError(f"unknown metric: {plan.metric_id}")
+            selected_version = plan.metric_version or metric.definition_version
+            if selected_version != metric.definition_version:
                 return {"run_id": run_id, "status": "failed", "stage": "planning",
                         "reason": "metric_version_not_executable",
-                        "message": f"SQL is not registered for {plan.metric_id}@{metric.definition_version}"}
+                        "message": f"SQL is not registered for {plan.metric_id}@{selected_version}"}
         except KeyError as exc:
             return {"run_id": run_id, "status": "failed", "stage": "planning", "reason": "unknown_metric_version",
                     "message": str(exc)}
@@ -219,9 +258,11 @@ class InsightPilot:
             return {"run_id": run_id, "status": "clarify", "stage": "dataset",
                     "message": "当前数据契约不支持该指标；请切换到目录所列的数据版本。",
                     "required_data_versions": list(metric.required_data_versions), "actual_data_version": dataset_version}
+        if not cache_hit:
+            self.semantic_cache.put(question, plan, **cache_scope)
         try:
             with start_span(self.tracer, "insightpilot.agent.sql_compile"):
-                compiled = compile_query(plan)
+                compiled = compile_query(plan, semantic_model=self.semantic_model)
         except ValueError as exc:
             return {"run_id": run_id, "status": "failed", "stage": "compilation", "message": str(exc),
                     "failure_detail": {"layer": "sql_compile", "category": "plan_compilation_error",
@@ -239,7 +280,10 @@ class InsightPilot:
                                                            tenant_id=trusted_tenant_id)}
         try:
             with start_span(self.tracer, "insightpilot.agent.verification"):
-                verification = verify_result(plan, rows, self.database_path, cancel_event)
+                verification = verify_result(plan, rows, self.database_path, cancel_event,
+                                             semantic_model=self.semantic_model,
+                                             backend_name=self.query_engine.backend_name,
+                                             reference_identity_verified=reference_identity_verified)
         except QueryCancelledError as exc:
             return {"run_id": run_id, "status": "cancelled", "stage": "verification", "message": str(exc)}
         except QueryExecutionError as exc:
@@ -272,11 +316,12 @@ class InsightPilot:
             "data_version": dataset_version,
             "data_fingerprint": data_fingerprint,
             "query_backend": self.query_engine.backend_name,
+            "cache_hit": cache_hit,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "sql": compiled.sql,
             "parameters": list(compiled.params),
             "rows": rows,
-            "visualization": _visualization(plan, rows),
+            "visualization": _visualization(plan, rows, metric.result_unit),
             "verification": verification,
             "limitations": ["只回答语义目录支持的单指标和维度。", "当前数据为可复现的合成样本。"],
         }

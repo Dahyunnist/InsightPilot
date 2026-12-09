@@ -21,6 +21,11 @@ def sha_file(path: Path) -> str:
     return sha_bytes(path.read_bytes())
 
 
+def sha_jsonl(path: Path) -> str:
+    content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return sha_bytes(content)
+
+
 def event_coverage(vocabulary: tuple[str, ...], events: list[dict]) -> dict:
     counts = {name: sum(isinstance(event, dict) and event.get("event", event.get("event_type")) == name
                         for event in events)
@@ -71,8 +76,8 @@ def normalize_baseline(events: list[dict] | None = None) -> dict:
     report = json.loads(report_path.read_text(encoding="utf-8"))
     blind_path, gold_path = ROOT / "evals/ip4-v13-blind.jsonl", ROOT / "evals/ip4-v13-gold.jsonl"
     canonical_report = json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    if (source.get("dataset_sha256") != sha_file(blind_path) or
-            source.get("truth_sha256") != sha_file(gold_path) or
+    if (source.get("dataset_sha256") != sha_jsonl(blind_path) or
+            source.get("truth_sha256") != sha_jsonl(gold_path) or
             source.get("result_fingerprint_sha256") != sha_bytes(canonical_report) or
             report.get("data_fingerprint") != json.loads((ROOT / "evals/ip4-v13-manifest.json").read_text(encoding="utf-8")).get("data_fingerprint")):
         raise ValueError("legacy baseline source hashes do not match frozen artifacts")
@@ -141,8 +146,8 @@ def normalize_blocked_attempt(events: list[dict] | None = None) -> dict:
     if (sha_file(lock_path) != attempt.get("prior_preregistration_sha256") or
             lock["artifacts"]["blind_sha256"] != attempt.get("question_set_sha256") or
             lock["artifacts"]["gold_sha256"] != attempt.get("gold_sha256") or
-            sha_file(ROOT / "evals/ip4-v13-blind.jsonl") != attempt.get("question_set_sha256") or
-            sha_file(ROOT / "evals/ip4-v13-gold.jsonl") != attempt.get("gold_sha256")):
+                sha_jsonl(ROOT / "evals/ip4-v13-blind.jsonl") != attempt.get("question_set_sha256") or
+                sha_jsonl(ROOT / "evals/ip4-v13-gold.jsonl") != attempt.get("gold_sha256")):
         raise ValueError("blocked attempt does not match its lock or frozen questions/gold")
     history_audit = audit_r3_legacy_reservation(
         attempt, lock, ledger, lock_file_sha256=sha_file(lock_path))
