@@ -78,7 +78,7 @@ IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数�
 
 `SemanticPlanCache` 按规范化问题、租户、scope、授权地区、数据版本/指纹和目录版本隔离，带 TTL 与容量上限。缓存命中仍重新检查权限、编译并执行只读 SQL。可通过 `INSIGHTPILOT_TRACE_JSONL` 输出固定字段审计记录：`trace_id`、受限的 `user_role`、`matched_metric`、`compiled_sql_hash`、`cache_hit`、`row_count`、`latency_ms`；不写问题、SQL 原文或结果。
 
-提交 `3a72914` 后再次运行 PostgreSQL 合成 parity：`inventory_turnover`、`marketing_net_roi` 与 `refund_amount_by_status` 均与对应 SQLite/独立 oracle 严格匹配；orders/refunds RLS、只读角色和隔离清理通过。报告绑定该 source SHA 且 `source_worktree_dirty=true`，不代表干净工作树构建；模型调用为 0，两个合成 tenant，不含性能或生产结论。见 [r4 parity](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.json) 与 [r4 cleanup](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.cleanup.json)。
+提交 `3a72914` 后再次运行 PostgreSQL 合成 parity：`inventory_turnover`、`marketing_net_roi` 与 `refund_amount_by_status` 均与对应 SQLite/独立 oracle 严格匹配；orders/refunds RLS、只读角色和隔离清理通过。报告绑定该 source SHA 且 `source_worktree_dirty=true`，不代表干净工作树构建；模型调用为 0，两个合成 tenant。PostgreSQL schema 只在合成 fixture 验证，未在生产数据库验收；该报告不证明性能或生产结论。见 [r4 parity](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.json) 与 [r4 cleanup](reports/ip1-semantic-join-postgres-host-2026-12-09-r4.cleanup.json)。
 
 S4 v3 语义缓存 r16 于 2026-12-09 按当前语义配置重跑 30 道冻结合成题，冷/热各 30/30；报告绑定 blind、gold、50,000 单数据库、数据指纹、evaluator、agent、验证器、SQL 编译器、查询引擎、执行器与语义配置的 SHA-256，以及脱敏审计哈希。冷态规划器调用 23 次，热态 8 次；15 个已回答用例全部命中缓存。r16 单次本机 P95 为 39.537/39.933 ms；单次样本不证明稳定延迟收益。r16 通过。报告明确 0 模型调用、观测模型成本 USD 0、成本节省未测量；这是 RulePlanner/SQLite 确定性回归，不是模型盲测或生产性能测试。旧 r2-r15 报告均保留；r16 报告与脱敏审计见[语义缓存 r16 报告](docs/learning/s4-v3-semantic-cache-2026-12-09-r16.json)及[审计记录](docs/learning/s4-v3-semantic-cache-2026-12-09-r16.audit.jsonl)。IP-2 当前目录审计记录 11 个指标、0 次模型调用，见[IP-2 目录审计 r6](docs/learning/ip2-metric-catalog-audit-2026-12-09-r6.json)。
 
