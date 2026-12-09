@@ -44,8 +44,10 @@ class S1FlowTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["numerator_cents"], 50000)
         self.assertEqual(result["rows"][0]["denominator_cents"], 90000)
         self.assertAlmostEqual(result["rows"][0]["value"], 5 / 9)
-        self.assertIn("WHERE r.status = 'approved'", result["sql"])
-        self.assertEqual(result["parameters"], ["2026-10-05T00:00:00Z", "2026-10-12T00:00:00Z", "华东"])
+        self.assertIn('t1."status" = ?', result["sql"])
+        self.assertEqual(result["parameters"], [
+            "approved", "2026-10-05T00:00:00Z", "2026-10-12T00:00:00Z", "paid", "华东",
+        ])
 
     def test_category_contribution_end_to_end(self):
         plan = QueryPlan("approved_refund_amount_contribution", "2026-10-05", "2026-10-12", "华东", "category")

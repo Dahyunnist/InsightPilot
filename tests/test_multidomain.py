@@ -48,7 +48,7 @@ class MultiDomainTests(unittest.TestCase):
     def test_marketing_roi_uses_join_dedup_reversal_and_independent_python_check(self):
         plan = QueryPlan("marketing_net_roi", "2026-01-01", "2027-01-01", None, "campaign")
         query = compile_query(plan)
-        validate_sql(query.sql)
+        validate_sql(query.sql, max_ast_nodes=query.max_ast_nodes)
         rows, version = execute_readonly(self.database, query)
         result = InsightPilot(FixedPlanner(plan), self.database).analyze("marketing roi")
 

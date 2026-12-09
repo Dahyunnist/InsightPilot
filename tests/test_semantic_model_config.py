@@ -76,6 +76,93 @@ class SemanticModelConfigTests(unittest.TestCase):
         self.assertIn('t0."status" = ?', compiled.sql)
         self.assertEqual(compiled.params, ("2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "paid"))
 
+    def test_refund_event_amount_uses_yaml_declarative_query_and_bound_region(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        template = model["query_templates"]["approved_refund_event_amount"]
+        self.assertIsInstance(template, dict)
+        plan = QueryPlan("approved_refund_event_amount", "2026-11-01", "2026-11-03",
+                         "华东", "refund_day_utc")
+        compiled = compile_query(plan, semantic_model=model)
+        self.assertIn('substr(t1."refunded_at", 1, 10) AS group_value', compiled.sql)
+        self.assertIn('t0."region" = ?', compiled.sql)
+        self.assertIn('t1."status" = ?', compiled.sql)
+        self.assertEqual(compiled.params, (
+            "2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "approved", "paid", "华东",
+        ))
+        self.assertEqual(compiled.sql.count("?"), len(compiled.params))
+        self.assertEqual(compiled.sql.count(";"), 0)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "refund-events.sqlite"
+            connection = sqlite3.connect(database)
+            try:
+                connection.executescript(
+                    "CREATE TABLE orders(order_id TEXT, status TEXT, region TEXT);"
+                    "CREATE TABLE refunds(order_id TEXT, status TEXT, refunded_at TEXT, amount_cents INTEGER);"
+                    "INSERT INTO orders VALUES ('o1','paid','华东'), ('o2','paid','华南'), ('o3','cancelled','华东');"
+                    "INSERT INTO refunds VALUES "
+                    "('o1','approved','2026-11-01T12:00:00Z',100), "
+                    "('o1','rejected','2026-11-01T13:00:00Z',50), "
+                    "('o2','approved','2026-11-01T14:00:00Z',200), "
+                    "('o3','approved','2026-11-01T15:00:00Z',300);"
+                )
+                cursor = connection.execute(compiled.sql, compiled.params)
+                rows = [dict(zip((column[0] for column in cursor.description), row))
+                        for row in cursor.fetchall()]
+            finally:
+                connection.close()
+        self.assertEqual(rows, [{"group_value": "2026-11-01", "amount_cents": 100}])
+
+    def test_approved_refund_amount_is_yaml_driven_and_keeps_zero_groups(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        self.assertIsInstance(model["query_templates"]["approved_refund_amount"], dict)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "refund-amount.sqlite"
+            connection = sqlite3.connect(database)
+            try:
+                connection.executescript(
+                    "CREATE TABLE orders(order_id TEXT, product_id TEXT, region TEXT, channel TEXT, "
+                    "ordered_at TEXT, status TEXT, paid_amount_cents INTEGER);"
+                    "CREATE TABLE products(product_id TEXT, category TEXT);"
+                    "CREATE TABLE refunds(refund_id TEXT, order_id TEXT, refunded_at TEXT, "
+                    "amount_cents INTEGER, status TEXT);"
+                    "CREATE TABLE data_meta(key TEXT, value TEXT);"
+                    "INSERT INTO data_meta VALUES ('data_version','insightpilot-enterprise-v1'), "
+                    "('order_count','4');"
+                    "INSERT INTO products VALUES ('p1','A'), ('p2','B');"
+                    "INSERT INTO orders VALUES "
+                    "('o1','p1','华东','web','2026-11-01T10:00:00Z','paid',1000), "
+                    "('o2','p2','华东','store','2026-11-02T10:00:00Z','paid',2000), "
+                    "('o3','p1','华东','web','2026-11-02T10:00:00Z','cancelled',3000), "
+                    "('o4','p2','华南','store','2026-12-01T10:00:00Z','paid',4000);"
+                    "INSERT INTO refunds VALUES "
+                    "('r1','o1','2026-11-03T10:00:00Z',100,'approved'), "
+                    "('r2','o1','2026-11-03T11:00:00Z',50,'approved'), "
+                    "('r3','o1','2026-11-03T12:00:00Z',200,'rejected'), "
+                    "('r4','o2','2026-11-03T10:00:00Z',25,'rejected'), "
+                    "('r5','o3','2026-11-03T10:00:00Z',500,'approved'), "
+                    "('r6','o4','2026-12-02T10:00:00Z',700,'approved');"
+                )
+                connection.commit()
+                plan = QueryPlan("approved_refund_amount", "2026-11-01", "2026-11-03",
+                                 "华东", "category")
+                compiled = compile_query(plan, semantic_model=model)
+                rows = [dict(zip((column[0] for column in cursor.description), row))
+                        for cursor in [connection.execute(compiled.sql, compiled.params)]
+                        for row in cursor.fetchall()]
+                verification = verify_result(plan, rows, database, semantic_model=model)
+                month_plan = QueryPlan("approved_refund_amount", "2026-11-01", "2026-11-03",
+                                       None, "month_utc")
+                month_query = compile_query(month_plan, semantic_model=model)
+            finally:
+                connection.close()
+        self.assertIn('substr(t0."ordered_at", 1, 7) AS group_value', month_query.sql)
+        self.assertEqual({row["group_value"]: row["amount_cents"] for row in rows}, {"A": 150, "B": 0})
+        self.assertTrue(verification["passed"], verification)
+        self.assertEqual(compiled.params, (
+            "approved", "2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", "paid", "华东",
+        ))
+        self.assertEqual(compiled.sql.count("?"), len(compiled.params))
+
     def test_missing_required_section_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "missing required sections"):
             self._load_copy(lambda model: model.pop("metrics"))
@@ -212,6 +299,179 @@ class SemanticModelConfigTests(unittest.TestCase):
         self.assertIn("SUM(t0.\"paid_amount_cents\") AS amount_cents", compiled.sql)
         self.assertEqual(compiled.sql.count("?"), len(compiled.params))
 
+    def test_order_counts_metric_is_yaml_driven_with_distinct_aggregates(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        plan = QueryPlan("approved_refund_order_counts", "2026-10-01", "2026-11-01", "华东", None)
+        compiled = compile_query(plan, semantic_model=model)
+        validate_sql(compiled.sql)
+        self.assertIn('COUNT(DISTINCT t0."order_id") AS "paid_orders"', compiled.sql)
+        self.assertIn('COUNT(DISTINCT t1."order_id") AS "refunded_orders"', compiled.sql)
+        self.assertEqual(compiled.sql.count("?"), len(compiled.params))
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "orders.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                "CREATE TABLE orders(order_id TEXT, status TEXT, ordered_at TEXT, region TEXT);"
+                "CREATE TABLE refunds(refund_id TEXT, order_id TEXT, status TEXT);"
+                "INSERT INTO orders VALUES "
+                "('o1','paid','2026-10-05T00:00:00Z','华东'),"
+                "('o2','paid','2026-10-06T00:00:00Z','华东'),"
+                "('o3','cancelled','2026-10-07T00:00:00Z','华东');"
+                "INSERT INTO refunds VALUES "
+                "('r1','o1','approved'),('r2','o1','approved'),"
+                "('r3','o2','declined'),('r4','o3','approved');"
+            )
+            connection.row_factory = sqlite3.Row
+            rows = [dict(row) for row in connection.execute(compiled.sql, compiled.params)]
+            connection.close()
+            result = verify_result(plan, rows, database, semantic_model=model)
+
+        self.assertEqual(rows, [{"group_value": "全部", "paid_orders": 2, "refunded_orders": 1}])
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["method"], "independent_python_declarative_aggregate")
+
+    def test_declarative_multi_aggregates_reject_untrusted_fields_and_aliases(self):
+        attacks = (
+            lambda template: template["aggregates"][0].update(field="orders.customer_email"),
+            lambda template: template["aggregates"][0].update(alias='x"; DROP TABLE orders;--'),
+            lambda template: template["aggregates"][0].update(distinct="yes"),
+            lambda template: template["aggregates"][0].update(aggregation="sum", distinct=True),
+        )
+        for attack in attacks:
+            def corrupt(model):
+                attack(model["query_templates"]["approved_refund_order_counts"])
+
+            with self.subTest(attack=attack), self.assertRaises(ValueError):
+                self._load_copy(corrupt)
+
+    def test_weighted_refund_attribution_is_yaml_driven_and_independently_verified(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        template = model["query_templates"]["approved_refund_campaign_attribution"]
+        self.assertIsInstance(template, dict)
+        plan = QueryPlan("approved_refund_campaign_attribution", "2026-10-01", "2026-10-10",
+                         None, "campaign")
+        compiled = compile_query(plan, semantic_model=model)
+        self.assertEqual(compiled.vm_step_budget, 1_000_000)
+        self.assertIn('COALESCE(t3."campaign_name", \'未归因\')', compiled.sql)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "campaign-attribution.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                "CREATE TABLE orders(order_id TEXT, status TEXT, ordered_at TEXT, region TEXT);"
+                "CREATE TABLE refunds(order_id TEXT, status TEXT, amount_cents INTEGER);"
+                "CREATE TABLE campaign_attributions(order_id TEXT, campaign_id TEXT, weight REAL);"
+                "CREATE TABLE campaigns(campaign_id TEXT, campaign_name TEXT);"
+                "INSERT INTO orders VALUES "
+                "('o1','paid','2026-10-02T00:00:00Z','华东'),"
+                "('o2','paid','2026-10-03T00:00:00Z','华东'),"
+                "('o3','paid','2026-10-04T00:00:00Z','华东');"
+                "INSERT INTO refunds VALUES "
+                "('o1','approved',60),('o2','approved',20),('o3','declined',90);"
+                "INSERT INTO campaign_attributions VALUES "
+                "('o1','a',0.25),('o1','b',0.75),('o3','c',1.0);"
+                "INSERT INTO campaigns VALUES ('a','A'),('b','B'),('c','C');"
+            )
+            connection.row_factory = sqlite3.Row
+            rows = [dict(row) for row in connection.execute(compiled.sql, compiled.params)]
+            result = verify_result(plan, rows, database, semantic_model=model)
+            connection.close()
+        indexed = {row["group_value"]: row for row in rows}
+        self.assertEqual(set(indexed), {"A", "B", "C", "未归因"})
+        self.assertEqual(indexed["A"]["numerator_cents"], 15)
+        self.assertEqual(indexed["B"]["numerator_cents"], 45)
+        self.assertEqual(indexed["未归因"]["numerator_cents"], 20)
+        self.assertEqual(indexed["C"]["numerator_cents"], 0)
+        self.assertEqual({row["denominator_cents"] for row in rows}, {80})
+        self.assertAlmostEqual(sum(row["value"] for row in rows), 1.0, places=9)
+        self.assertTrue(result["passed"], result)
+
+    def test_weighted_declarative_aggregate_rejects_untrusted_weight_configuration(self):
+        attacks = (
+            lambda item: item.update(weight_field="campaign_attributions.email"),
+            lambda item: item.update(null_weight=True),
+            lambda item: item.pop("weight_field"),
+        )
+        for attack in attacks:
+            def corrupt(model):
+                attack(model["query_templates"]["approved_refund_campaign_attribution"]["aggregates"][0])
+
+            with self.subTest(attack=attack), self.assertRaises(ValueError):
+                self._load_copy(corrupt)
+
+    def test_refund_cohort_summary_is_yaml_driven_for_multi_refund_and_zero_cases(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        template = model["query_templates"]["approved_refund_cohort_summary"]
+        self.assertIsInstance(template, dict)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "cohort.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                "CREATE TABLE orders(order_id TEXT, status TEXT, ordered_at TEXT, region TEXT);"
+                "CREATE TABLE refunds(refund_id TEXT, order_id TEXT, status TEXT, amount_cents INTEGER);"
+                "INSERT INTO orders VALUES "
+                "('o1','paid','2026-10-05T00:00:00Z','华东'),"
+                "('o2','paid','2026-10-06T00:00:00Z','华东'),"
+                "('o3','paid','2026-10-07T00:00:00Z','华南'),"
+                "('o4','cancelled','2026-10-08T00:00:00Z','华东');"
+                "INSERT INTO refunds VALUES "
+                "('r1','o1','approved',100),('r2','o1','approved',50),"
+                "('r3','o1','declined',500),('r4','o2','declined',300),"
+                "('r5','o4','approved',700);"
+            )
+            connection.row_factory = sqlite3.Row
+            for region, expected in (
+                ("华东", {"numerator_cents": 150, "refunded_orders": 1, "paid_orders": 2}),
+                ("华南", {"numerator_cents": 0, "refunded_orders": 0, "paid_orders": 1}),
+            ):
+                plan = QueryPlan("approved_refund_cohort_summary", "2026-10-01", "2026-11-01",
+                                 region, None)
+                compiled = compile_query(plan, semantic_model=model)
+                validate_sql(compiled.sql)
+                rows = [dict(row) for row in connection.execute(compiled.sql, compiled.params)]
+                verification = verify_result(plan, rows, database, semantic_model=model)
+                with self.subTest(region=region):
+                    self.assertEqual(rows, [{"group_value": "全部", **expected}])
+                    self.assertTrue(verification["passed"], verification)
+                    self.assertEqual(verification["method"], "independent_python_declarative_aggregate")
+            connection.close()
+
+    def test_order_refund_rate_uses_declarative_distinct_counts_and_safe_ratio(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        self.assertIsInstance(model["query_templates"]["approved_refund_order_rate"], dict)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "order-rate.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                "CREATE TABLE orders(order_id TEXT, product_id TEXT, status TEXT, ordered_at TEXT, "
+                "region TEXT, channel TEXT);"
+                "CREATE TABLE refunds(refund_id TEXT, order_id TEXT, status TEXT);"
+                "CREATE TABLE products(product_id TEXT, category TEXT);"
+                "INSERT INTO products VALUES ('p1','A'),('p2','B');"
+                "INSERT INTO orders VALUES "
+                "('o1','p1','paid','2026-10-05T00:00:00Z','华东','web'),"
+                "('o2','p1','paid','2026-10-06T00:00:00Z','华东','web'),"
+                "('o3','p2','paid','2026-10-07T00:00:00Z','华东','store'),"
+                "('o4','p2','cancelled','2026-10-08T00:00:00Z','华东','store');"
+                "INSERT INTO refunds VALUES "
+                "('r1','o1','approved'),('r2','o1','approved'),"
+                "('r3','o3','approved'),('r4','o4','approved');"
+            )
+            connection.row_factory = sqlite3.Row
+            plan = QueryPlan("approved_refund_order_rate", "2026-10-01", "2026-11-01",
+                             None, "category")
+            compiled = compile_query(plan, semantic_model=model)
+            validate_sql(compiled.sql)
+            self.assertIn('NULLIF(COUNT(DISTINCT t0."order_id"), 0)', compiled.sql)
+            rows = [dict(row) for row in connection.execute(compiled.sql, compiled.params)]
+            connection.close()
+            result = verify_result(plan, rows, database, semantic_model=model)
+
+        self.assertEqual({row["group_value"]: (row["numerator"], row["denominator"], row["value"])
+                          for row in rows}, {"A": (1, 2, 0.5), "B": (1, 1, 1.0)})
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["method"], "independent_python_declarative_aggregate")
+
     def test_yaml_only_metric_flows_from_catalog_to_execution_and_independent_oracle(self):
         model = self._load_copy(self._new_metric_template)
         metric_id = "synthetic_paid_amount_total"
@@ -309,6 +569,90 @@ class SemanticModelConfigTests(unittest.TestCase):
                     self.assertTrue(postgres_result["passed"], postgres_result)
                     self.assertEqual(postgres_result["method"],
                                      "independent_python_declarative_aggregate")
+
+    def test_refund_amount_rate_rolls_up_order_grain_without_repeating_denominator(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        plan = QueryPlan("approved_refund_amount_rate", "2026-10-01", "2026-10-10", None, None)
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "refund-grain.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                "CREATE TABLE orders(order_id TEXT, product_id TEXT, region TEXT, channel TEXT, "
+                "ordered_at TEXT, status TEXT, paid_amount_cents INTEGER);"
+                "CREATE TABLE refunds(refund_id TEXT, order_id TEXT, refunded_at TEXT, amount_cents INTEGER, status TEXT);"
+                "CREATE TABLE products(product_id TEXT, category TEXT);"
+                "CREATE TABLE data_meta(key TEXT, value TEXT);"
+                "INSERT INTO products VALUES ('p1', 'A'), ('p2', 'B');"
+                "INSERT INTO orders VALUES "
+                "('o1', 'p1', '华东', 'web', '2026-10-05T00:00:00Z', 'paid', 100),"
+                "('o2', 'p2', '华东', 'web', '2026-10-06T00:00:00Z', 'paid', 300);"
+                "INSERT INTO refunds VALUES "
+                "('r1', 'o1', '2026-10-05T01:00:00Z', 10, 'approved'),"
+                "('r2', 'o1', '2026-10-05T02:00:00Z', 20, 'approved'),"
+                "('r3', 'o2', '2026-10-06T01:00:00Z', 30, 'approved'),"
+                "('r4', 'o2', '2026-10-06T02:00:00Z', 500, 'rejected');"
+            )
+            connection.close()
+            compiled = compile_query(plan, semantic_model=model)
+            validate_sql(compiled.sql)
+            self.assertIn(', t0."order_id"', compiled.sql)
+            self.assertIn("NULLIF(SUM(grain_rows.\"denominator_cents\"), 0)", compiled.sql)
+            rows, _ = SQLiteQueryEngine(database).execute_readonly(compiled)
+            self.assertEqual(rows[0]["numerator_cents"], 60)
+            self.assertEqual(rows[0]["denominator_cents"], 400)
+            self.assertAlmostEqual(rows[0]["value"], 0.15)
+            result = verify_result(plan, rows, database, semantic_model=model)
+            self.assertTrue(result["passed"], result)
+            category_plan = QueryPlan(
+                "approved_refund_amount_rate", "2026-10-01", "2026-10-10", None, "category"
+            )
+            category_query = compile_query(category_plan, semantic_model=model)
+            category_rows, _ = SQLiteQueryEngine(database).execute_readonly(category_query)
+            category_result = verify_result(category_plan, category_rows, database, semantic_model=model)
+            self.assertTrue(category_result["passed"], category_result)
+            self.assertEqual(
+                {row["group_value"]: row["value"] for row in category_rows},
+                {"A": 0.3, "B": 0.1},
+            )
+
+    def test_grain_aware_declarative_template_requires_rollup_for_every_aggregate(self):
+        def remove_rollup(model):
+            model["query_templates"]["approved_refund_amount_rate"]["aggregates"][0].pop("rollup")
+
+        with self.assertRaisesRegex(ValueError, "Grain-aware aggregates require joined grain field and rollups"):
+            self._load_copy(remove_rollup)
+
+    def test_refund_amount_contribution_uses_share_of_total_and_independent_oracle(self):
+        model = load_semantic_model(MODEL_PATH.resolve())
+        plan = QueryPlan("approved_refund_amount_contribution", "2026-10-01", "2026-10-10", None, "category")
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "refund-contribution.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                "CREATE TABLE orders(order_id TEXT, product_id TEXT, region TEXT, channel TEXT, "
+                "ordered_at TEXT, status TEXT, paid_amount_cents INTEGER);"
+                "CREATE TABLE refunds(refund_id TEXT, order_id TEXT, refunded_at TEXT, amount_cents INTEGER, status TEXT);"
+                "CREATE TABLE products(product_id TEXT, category TEXT);"
+                "CREATE TABLE data_meta(key TEXT, value TEXT);"
+                "INSERT INTO products VALUES ('p1', 'A'), ('p2', 'B');"
+                "INSERT INTO orders VALUES "
+                "('o1', 'p1', 'east', 'web', '2026-10-05T00:00:00Z', 'paid', 100),"
+                "('o2', 'p2', 'east', 'web', '2026-10-06T00:00:00Z', 'paid', 100);"
+                "INSERT INTO refunds VALUES "
+                "('r1', 'o1', '2026-10-05T01:00:00Z', 10, 'approved'),"
+                "('r2', 'o1', '2026-10-05T02:00:00Z', 20, 'approved'),"
+                "('r3', 'o2', '2026-10-06T01:00:00Z', 30, 'approved'),"
+                "('r4', 'o2', '2026-10-06T02:00:00Z', 900, 'rejected');"
+            )
+            connection.close()
+            compiled = compile_query(plan, semantic_model=model)
+            validate_sql(compiled.sql)
+            self.assertIn("OVER ()", compiled.sql)
+            rows, _ = SQLiteQueryEngine(database).execute_readonly(compiled)
+            result = verify_result(plan, rows, database, semantic_model=model)
+            self.assertTrue(result["passed"], result)
+            self.assertEqual({row["group_value"]: row["numerator_cents"] for row in rows}, {"A": 30, "B": 30})
+            self.assertEqual({row["group_value"]: row["value"] for row in rows}, {"A": 0.5, "B": 0.5})
 
     def test_postgres_declarative_join_requires_verified_reference_identity(self):
         def add_join_metric(model):

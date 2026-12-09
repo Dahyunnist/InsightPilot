@@ -37,7 +37,7 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertNotIn("127.0.0.1", serialized)
         self.assertNotIn("password", serialized.lower())
 
-    def test_declarative_postgres_join_host_report_matches_both_tenant_oracles(self):
+    def test_historical_declarative_postgres_join_report_binds_its_source_model(self):
         root = Path(__file__).resolve().parents[1]
         report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-07.json")
                             .read_text(encoding="utf-8"))
@@ -48,12 +48,41 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertTrue(all(item["strict_equal_to_independent_oracle"] for item in
                             report["declarative_join_parity"]["tenants"].values()))
         self.assertEqual(report["tenant_rls"]["status"], "passed")
-        self.assertRegex(report["semantic_model_sha256"], r"^[0-9a-f]{64}$")
-        self.assertRegex(report["verifier_sha256"], r"^[0-9a-f]{64}$")
-        self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
+        self.assertEqual(report["source_git_sha"], "f284efe175110f0762c56ff758539e1f71a281ac")
+        self.assertEqual(report["semantic_model_sha256"],
+                         "2e7a619e624fa16da5e7a4c4ff9ef2d08f5b808da35286277f26d9855d9ecc79")
+        historical_verifier_sha256 = "085ec986472b42ccc028a147021547f4e4dc3a32f9a28f0727986235024a1524"
+        self.assertEqual(report["verifier_sha256"], historical_verifier_sha256)
+        self.assertNotEqual(report["semantic_model_sha256"], hashlib.sha256(
             (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
-        self.assertEqual(report["verifier_sha256"], hashlib.sha256(
+        self.assertNotEqual(report["verifier_sha256"], hashlib.sha256(
             (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
+
+    def test_postgres_parity_report_binds_source_at_host_run_time(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-08.json")
+                            .read_text(encoding="utf-8"))
+        cleanup = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-08.cleanup.json")
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "passed")
+        self.assertTrue(report["synthetic_only"])
+        self.assertEqual(report["model_calls"], 0)
+        self.assertTrue(report["source_worktree_dirty"])
+        self.assertEqual(report["semantic_model_sha256"],
+                         "7a8aa90b75c6653f2b2be10861463838af308d850df53964dd88be215802a84c")
+        self.assertNotEqual(report["semantic_model_sha256"], hashlib.sha256(
+            (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
+        self.assertTrue(all(row["strict_equal"] for row in report["parity"].values()))
+        self.assertTrue(all(row["strict_equal_to_independent_oracle"] for row in
+                            report["declarative_join_parity"]["tenants"].values()))
+        self.assertEqual(report["tenant_rls"]["status"], "passed")
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+        serialized = json.dumps(report)
+        self.assertNotIn("postgresql://", serialized.lower())
+        self.assertNotIn("password", serialized.lower())
 
     def test_verifier_imports_project_from_an_external_working_directory(self):
         root = Path(__file__).resolve().parents[1]

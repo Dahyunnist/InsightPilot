@@ -8,13 +8,18 @@ import sqlite3
 from functools import lru_cache
 from pathlib import Path
 
+import sqlglot
+from sqlglot import exp
+
+from .sql_policy import validate_sql
+
 MODEL_PATH = Path(__file__).resolve().parents[1] / "config" / "semantic_model.yaml"
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]*$")
 REVIEWED_QUERY_TEMPLATES = frozenset({
     "approved_refund_amount", "approved_refund_amount_contribution", "approved_refund_amount_rate",
     "approved_refund_campaign_attribution", "approved_refund_cohort_summary",
     "approved_refund_event_amount", "approved_refund_order_counts", "approved_refund_order_rate",
-    "inventory_turnover", "marketing_net_roi", "refund_amount_by_status",
+    "refund_amount_by_status",
 })
 _MODEL_FIELDS = frozenset({
     "model_version", "catalog_version", "data_contract_version", "data_contract_versions",
@@ -129,19 +134,27 @@ def validate_semantic_model(model: object) -> dict:
             if template not in REVIEWED_QUERY_TEMPLATES:
                 raise ValueError(f"Missing reviewed query template: {metric_id}")
         elif isinstance(template, dict):
-            _validate_declarative_template(template, metric, model, approved_joins)
+            if template.get("kind") == "aggregate":
+                _validate_declarative_template(template, metric, model, approved_joins)
+            elif template.get("kind") == "reviewed_sql":
+                _validate_reviewed_sql_template(template, metric)
+            else:
+                raise ValueError(f"Unknown semantic query template kind: {metric_id}")
         else:
             raise ValueError(f"Missing reviewed query template: {metric_id}")
     for name, dimension in dimensions.items():
         source = dimension.get("source") if isinstance(dimension, dict) else None
         table, separator, column = str(source).partition(".")
         dimension_fields = {"source", "grain", "sensitivity"}
+        if isinstance(dimension, dict) and "expression" in dimension:
+            dimension_fields.add("expression")
         if name == "region":
             dimension_fields.update({"values", "aliases"})
         if (not isinstance(name, str) or not _IDENTIFIER.fullmatch(name) or not separator
                 or not isinstance(dimension, dict) or set(dimension) != dimension_fields
                 or not isinstance(dimension.get("grain"), str) or not dimension["grain"].strip()
                 or not isinstance(dimension.get("sensitivity"), str) or not dimension["sensitivity"].strip()
+                or ("expression" in dimension and dimension["expression"] not in {"utc_day", "utc_month"})
                 or table not in allowed or column not in allowed[table]):
             raise ValueError(f"Invalid semantic dimension source: {name}")
         if name == "region":
@@ -160,7 +173,10 @@ def validate_semantic_model(model: object) -> dict:
 
 def _validate_declarative_template(template: dict, metric: dict, model: dict, approved_joins: set) -> None:
     expected = {"kind", "source_table", "value_field", "aggregation", "time_field", "joins", "filters", "dimensions"}
-    if set(template) != expected or template.get("kind") != "aggregate":
+    optional = {"region_field", "join_filters", "empty_value", "aggregates", "derived",
+                "grain_field", "dimension_defaults", "vm_step_budget"}
+    if (set(template) - expected - optional or not expected.issubset(template)
+            or template.get("kind") != "aggregate"):
         raise ValueError("Invalid declarative query template structure")
 
     def check_field(reference: object) -> tuple[str, str]:
@@ -199,6 +215,95 @@ def _validate_declarative_template(template: dict, metric: dict, model: dict, ap
                 or right_table not in metric["source_tables"] or key not in approved_joins):
             raise ValueError("Declarative join is not approved")
         available_tables.add(right_table)
+    if "join_filters" in template:
+        join_filters = template["join_filters"]
+        if not isinstance(join_filters, list):
+            raise ValueError("Declarative join filters must be a list")
+        for item in join_filters:
+            if (not isinstance(item, dict) or set(item) != {"join_index", "field", "operator", "value"}
+                    or not isinstance(item["join_index"], int) or isinstance(item["join_index"], bool)
+                    or not 0 <= item["join_index"] < len(joins)
+                    or item["operator"] != "eq"):
+                raise ValueError("Invalid declarative join filter")
+            table, _ = check_field(item["field"])
+            joined_table = joins[item["join_index"]]["right"].split(".", 1)[0]
+            if table != joined_table or not isinstance(item["value"], (str, int, float)):
+                raise ValueError("Declarative join filter must constrain its joined table")
+    if "empty_value" in template and (
+            not isinstance(template["empty_value"], (int, float))
+            or isinstance(template["empty_value"], bool)):
+        raise ValueError("Declarative empty aggregate value must be numeric")
+    if "vm_step_budget" in template and (
+            not isinstance(template["vm_step_budget"], int)
+            or isinstance(template["vm_step_budget"], bool)
+            or not 1 <= template["vm_step_budget"] <= 10_000_000):
+        raise ValueError("Invalid declarative VM step budget")
+    if "aggregates" in template:
+        aggregates = template["aggregates"]
+        if not isinstance(aggregates, list) or not aggregates:
+            raise ValueError("Declarative aggregates must be a non-empty list")
+        aliases = set()
+        aggregate_operations = {}
+        for aggregate in aggregates:
+            if (not isinstance(aggregate, dict)
+                    or set(aggregate) - {"field", "aggregation", "alias", "distinct", "rollup",
+                                         "weight_field", "null_weight"}
+                    or not {"field", "aggregation", "alias"}.issubset(aggregate)
+                    or aggregate["aggregation"] not in {"sum", "count", "avg", "min", "max"}
+                    or not isinstance(aggregate["alias"], str)
+                    or not _IDENTIFIER.fullmatch(aggregate["alias"])
+                    or aggregate["alias"] in aliases
+                    or ("distinct" in aggregate and not isinstance(aggregate["distinct"], bool))
+                    or (aggregate.get("distinct", False) and aggregate["aggregation"] != "count")):
+                raise ValueError("Invalid declarative aggregate specification")
+            if "rollup" in aggregate and aggregate["rollup"] != "sum":
+                raise ValueError("Unsupported declarative aggregate rollup")
+            field_table, _ = check_field(aggregate["field"])
+            if field_table not in available_tables:
+                raise ValueError("Declarative aggregate references an unjoined table")
+            if "weight_field" in aggregate:
+                weight_table, _ = check_field(aggregate["weight_field"])
+                if (weight_table not in available_tables or aggregate["aggregation"] != "sum"
+                        or "null_weight" not in aggregate
+                        or not isinstance(aggregate["null_weight"], (int, float))
+                        or isinstance(aggregate["null_weight"], bool)):
+                    raise ValueError("Weighted declarative SUM requires an allowed weight and numeric null weight")
+            elif "null_weight" in aggregate:
+                raise ValueError("Declarative null weight requires a weight field")
+            aliases.add(aggregate["alias"])
+            aggregate_operations[aggregate["alias"]] = aggregate["aggregation"]
+        if "grain_field" in template:
+            grain_table, _ = check_field(template["grain_field"])
+            if grain_table not in available_tables or any("rollup" not in item for item in aggregates):
+                raise ValueError("Grain-aware aggregates require joined grain field and rollups")
+        elif any("rollup" in item for item in aggregates):
+            raise ValueError("Aggregate rollups require a grain field")
+    if "derived" in template:
+        derived_fields = template["derived"]
+        if not isinstance(derived_fields, list) or not derived_fields or "aggregates" not in template:
+            raise ValueError("Declarative derived fields require aggregate outputs")
+        for item in derived_fields:
+            is_ratio = isinstance(item, dict) and set(item) == {
+                "alias", "numerator", "denominator", "operation"
+            } and item.get("operation") == "ratio"
+            is_share = isinstance(item, dict) and set(item) == {
+                "alias", "numerator", "operation"
+            } and item.get("operation") == "share"
+            is_total = isinstance(item, dict) and set(item) == {
+                "alias", "numerator", "operation"
+            } and item.get("operation") == "total"
+            references = ("alias", "numerator", "denominator") if is_ratio else ("alias", "numerator")
+            if (not (is_ratio or is_share or is_total)
+                    or not all(isinstance(item[field], str) and _IDENTIFIER.fullmatch(item[field])
+                               for field in references)
+                    or item["numerator"] not in aliases
+                    or (is_ratio and item["denominator"] not in aliases)
+                    or item["alias"] in aliases):
+                raise ValueError("Invalid declarative derived field")
+            if (is_share or is_total) and (aggregate_operations.get(item["numerator"]) != "sum"
+                             or "grain_field" in template):
+                raise ValueError("Share and total derived fields require a non-grain SUM aggregate")
+            aliases.add(item["alias"])
     if value_table not in available_tables or time_table not in available_tables:
         raise ValueError("Declarative fields reference an unjoined table")
 
@@ -227,6 +332,42 @@ def _validate_declarative_template(template: dict, metric: dict, model: dict, ap
             raise ValueError("Declarative dimension references an unjoined table")
         if reference != model["dimensions"].get(name, {}).get("source"):
             raise ValueError("Declarative dimension source differs from semantic model")
+
+    if "dimension_defaults" in template:
+        defaults = template["dimension_defaults"]
+        if (not isinstance(defaults, dict) or not set(defaults).issubset(dimensions)
+                or any(not isinstance(value, str) or not value.strip() for value in defaults.values())):
+            raise ValueError("Invalid declarative dimension defaults")
+
+    if "region_field" in template:
+        region_table, _ = check_field(template["region_field"])
+        if (region_table not in available_tables
+                or template["region_field"] != model["dimensions"].get("region", {}).get("source")):
+            raise ValueError("Declarative region filter differs from semantic model")
+
+
+def _validate_reviewed_sql_template(template: dict, metric: dict) -> None:
+    expected = {"kind", "variants", "bindings", "date_timezone", "allow_region"}
+    if set(template) != expected or template.get("kind") != "reviewed_sql":
+        raise ValueError("Invalid reviewed SQL template structure")
+    variants = template.get("variants")
+    bindings = template.get("bindings")
+    if (not isinstance(variants, dict) or set(variants) != {"all", *metric["valid_dimensions"]}
+            or not isinstance(bindings, list)
+            or bindings != ["start_boundary_utc", "end_boundary_utc",
+                            "start_boundary_utc", "end_boundary_utc"]):
+        raise ValueError("Reviewed SQL variants or parameter bindings differ from metric contract")
+    if template.get("date_timezone") not in {"UTC", "Asia/Shanghai"} or template.get("allow_region") is not False:
+        raise ValueError("Unsupported reviewed SQL date or region contract")
+    for sql in variants.values():
+        if not isinstance(sql, str) or not sql.strip() or len(sql) > 20_000 or sql.count("?") != len(bindings):
+            raise ValueError("Invalid reviewed SQL text or parameter bindings")
+        validate_sql(sql, max_ast_nodes=600)
+        tree = sqlglot.parse_one(sql, read="sqlite")
+        cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+        tables = {table.name.lower() for table in tree.find_all(exp.Table)} - cte_names
+        if not tables or not tables.issubset(set(metric["source_tables"])):
+            raise ValueError("Reviewed SQL reads tables outside metric lineage")
 
 
 def _required_schema_for_version(model: dict, data_version: str | None) -> tuple[set[str], dict[str, set[str]]]:

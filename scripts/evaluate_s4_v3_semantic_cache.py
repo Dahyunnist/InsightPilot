@@ -46,6 +46,12 @@ def run(root: Path = ROOT, output: Path | None = None) -> dict:
     evaluator_source_sha256 = _sha(Path(__file__).resolve())
     semantic_model_path = root / "config/semantic_model.yaml"
     semantic_model_sha256 = _sha(semantic_model_path)
+    runtime_sources_sha256 = {
+        relative: _sha(root / relative) for relative in (
+            "insightpilot/agent.py", "insightpilot/verification.py", "insightpilot/sql.py",
+            "insightpilot/query_engine.py", "insightpilot/runner.py",
+        )
+    }
     engine = SQLiteQueryEngine(database)
     data_version, data_fingerprint = engine.read_data_identity()
     if data_fingerprint != manifest.get("database_fingerprint"):
@@ -87,6 +93,7 @@ def run(root: Path = ROOT, output: Path | None = None) -> dict:
         "event": "evaluation.metadata",
         "evaluator_source_sha256": evaluator_source_sha256,
         "semantic_model_sha256": semantic_model_sha256,
+        "runtime_sources_sha256": runtime_sources_sha256,
         "data_fingerprint": data_fingerprint,
     }
     with audit_path.open("x", encoding="utf-8") as stream:
@@ -161,6 +168,7 @@ def run(root: Path = ROOT, output: Path | None = None) -> dict:
         "evidence_kind": "deterministic_rule_planner_cold_warm_semantic_cache",
         "evaluator_source_sha256": evaluator_source_sha256,
         "semantic_model_sha256": semantic_model_sha256,
+        "runtime_sources_sha256": runtime_sources_sha256,
         "data_version": data_version,
         "data_fingerprint": data_fingerprint,
         "synthetic_only": True,

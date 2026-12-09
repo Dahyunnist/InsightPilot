@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -353,6 +354,17 @@ def verify(sqlite_a: Path, sqlite_b: Path, app_dsn: str, admin_dsn: str,
     )
     passed = all(parity.values()) and all(join_parity.values()) and tenant_rls_passes(probes) and roles_pass
     root = Path(__file__).resolve().parents[1]
+    git_status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, check=False,
+    )
+    implementation_hashes = {
+        name: hashlib.sha256((root / relative_path).read_bytes()).hexdigest()
+        for name, relative_path in {
+            "sql_compiler": "insightpilot/sql.py",
+            "semantic_model_validator": "insightpilot/semantic_model.py",
+            "sql_policy": "insightpilot/sql_policy.py",
+        }.items()
+    }
     return {
         "schema_version": 1,
         "kind": "ip1_synthetic_sqlite_postgres_metric_parity",
@@ -360,8 +372,10 @@ def verify(sqlite_a: Path, sqlite_b: Path, app_dsn: str, admin_dsn: str,
         "synthetic_only": True,
         "model_calls": 0,
         "source_git_sha": source_git_sha,
+        "source_worktree_dirty": git_status.returncode != 0 or bool(git_status.stdout.strip()),
         "semantic_model_sha256": hashlib.sha256(
             (root / "config" / "semantic_model.yaml").read_bytes()).hexdigest(),
+        "implementation_sha256": implementation_hashes,
         "verifier_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "metric": {"id": plan.metric_id, "version": "1.0.0", "timezone": "Asia/Shanghai",
                    "period_start": plan.start_date, "period_end_exclusive": plan.end_date},

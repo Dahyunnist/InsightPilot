@@ -136,25 +136,106 @@
       "status"
     ]
   },
-  "required_tables": ["orders", "refunds", "products", "data_meta"],
+  "required_tables": [
+    "orders",
+    "refunds",
+    "products",
+    "data_meta"
+  ],
   "required_fields": {
-    "orders": ["order_id", "product_id", "region", "channel", "ordered_at", "status", "paid_amount_cents"],
-    "refunds": ["refund_id", "order_id", "refunded_at", "amount_cents", "status"],
-    "products": ["product_id", "category"],
-    "data_meta": ["key", "value"],
-    "campaign_attributions": ["campaign_id", "order_id", "weight"],
-    "campaign_spend_events": ["business_event_id", "campaign_id", "event_id", "event_status", "recorded_at", "revision", "spend_cents", "spent_at"],
-    "campaigns": ["campaign_id", "campaign_name"],
-    "inventory_cogs_events": ["category", "cogs_cents", "sold_at"],
-    "inventory_daily_snapshots": ["category", "inventory_value_cents", "local_date", "snapshot_at"],
-    "refund_reversals": ["amount_cents", "recorded_at", "refund_id", "reversal_id", "reversed_at"]
+    "orders": [
+      "order_id",
+      "product_id",
+      "region",
+      "channel",
+      "ordered_at",
+      "status",
+      "paid_amount_cents"
+    ],
+    "refunds": [
+      "refund_id",
+      "order_id",
+      "refunded_at",
+      "amount_cents",
+      "status"
+    ],
+    "products": [
+      "product_id",
+      "category"
+    ],
+    "data_meta": [
+      "key",
+      "value"
+    ],
+    "campaign_attributions": [
+      "campaign_id",
+      "order_id",
+      "weight"
+    ],
+    "campaign_spend_events": [
+      "business_event_id",
+      "campaign_id",
+      "event_id",
+      "event_status",
+      "recorded_at",
+      "revision",
+      "spend_cents",
+      "spent_at"
+    ],
+    "campaigns": [
+      "campaign_id",
+      "campaign_name"
+    ],
+    "inventory_cogs_events": [
+      "category",
+      "cogs_cents",
+      "sold_at"
+    ],
+    "inventory_daily_snapshots": [
+      "category",
+      "inventory_value_cents",
+      "local_date",
+      "snapshot_at"
+    ],
+    "refund_reversals": [
+      "amount_cents",
+      "recorded_at",
+      "refund_id",
+      "reversal_id",
+      "reversed_at"
+    ]
   },
   "allowed_joins": [
-    {"left": "orders.product_id", "right": "products.product_id", "type": "inner"},
-    {"left": "orders.order_id", "right": "refunds.order_id", "type": "inner"},
-    {"left": "orders.order_id", "right": "refunds.order_id", "type": "left"},
-    {"left": "orders.order_id", "right": "campaign_attributions.order_id", "type": "left"},
-    {"left": "campaign_attributions.campaign_id", "right": "campaigns.campaign_id", "type": "left"}
+    {
+      "left": "orders.product_id",
+      "right": "products.product_id",
+      "type": "inner"
+    },
+    {
+      "left": "orders.order_id",
+      "right": "refunds.order_id",
+      "type": "inner"
+    },
+    {
+      "left": "orders.order_id",
+      "right": "refunds.order_id",
+      "type": "left"
+    },
+    {
+      "left": "orders.order_id",
+      "right": "campaign_attributions.order_id",
+      "type": "left"
+    },
+    {
+      "left": "campaign_attributions.campaign_id",
+      "right": "campaigns.campaign_id",
+      "type": "left"
+    },
+    {
+      "left": "orders.product_id",
+      "right": "products.product_id",
+      "type": "left"
+    }
   ],
   "dimensions": {
     "category": {
@@ -170,7 +251,8 @@
     "refund_day_utc": {
       "source": "refunds.refunded_at",
       "grain": "UTC day",
-      "sensitivity": "internal"
+      "sensitivity": "internal",
+      "expression": "utc_day"
     },
     "refund_status": {
       "source": "refunds.status",
@@ -203,7 +285,8 @@
     "month_utc": {
       "source": "orders.ordered_at",
       "grain": "UTC month",
-      "sensitivity": "internal"
+      "sensitivity": "internal",
+      "expression": "utc_month"
     },
     "campaign": {
       "source": "campaigns.campaign_name",
@@ -234,11 +317,13 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.region",
         "orders.channel",
         "products.category",
+        "products.product_id",
         "refunds.order_id",
         "refunds.refunded_at",
         "refunds.amount_cents",
@@ -283,10 +368,12 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.region",
         "orders.channel",
+        "products.product_id",
         "products.category",
         "refunds.order_id",
         "refunds.amount_cents",
@@ -331,11 +418,13 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.paid_amount_cents",
         "orders.region",
         "orders.channel",
+        "products.product_id",
         "products.category",
         "refunds.order_id",
         "refunds.amount_cents",
@@ -381,11 +470,18 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.ordered_at",
+        "orders.status",
+        "orders.region",
+        "refunds.order_id",
         "refunds.amount_cents",
         "refunds.status",
         "refunds.refunded_at",
         "refunds.recorded_at",
+        "campaign_attributions.order_id",
+        "campaign_attributions.campaign_id",
         "campaign_attributions.weight",
+        "campaigns.campaign_id",
         "campaigns.campaign_name"
       ],
       "valid_dimensions": [
@@ -545,11 +641,13 @@
       ],
       "lineage": [
         "orders.order_id",
+        "orders.product_id",
         "orders.status",
         "orders.ordered_at",
         "orders.region",
         "orders.channel",
         "products.category",
+        "products.product_id",
         "refunds.order_id",
         "refunds.status"
       ],
@@ -713,16 +811,462 @@
     "refund_event_rate": "未有冻结公式、分母或生效版本；禁止自动替换成订单率/金额率。"
   },
   "query_templates": {
-    "approved_refund_amount": "approved_refund_amount",
-    "approved_refund_amount_contribution": "approved_refund_amount_contribution",
-    "approved_refund_amount_rate": "approved_refund_amount_rate",
-    "approved_refund_campaign_attribution": "approved_refund_campaign_attribution",
-    "approved_refund_cohort_summary": "approved_refund_cohort_summary",
-    "approved_refund_event_amount": "approved_refund_event_amount",
-    "approved_refund_order_counts": "approved_refund_order_counts",
-    "approved_refund_order_rate": "approved_refund_order_rate",
-    "inventory_turnover": "inventory_turnover",
-    "marketing_net_roi": "marketing_net_roi",
+    "approved_refund_amount": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "refunds.amount_cents",
+      "aggregation": "sum",
+      "time_field": "orders.ordered_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        },
+        {
+          "left": "orders.product_id",
+          "right": "products.product_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {
+        "category": "products.category",
+        "channel": "orders.channel",
+        "region": "orders.region",
+        "month_utc": "orders.ordered_at"
+      },
+      "region_field": "orders.region",
+      "empty_value": 0
+    },
+    "approved_refund_amount_contribution": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "refunds.amount_cents",
+      "aggregation": "sum",
+      "time_field": "orders.ordered_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        },
+        {
+          "left": "orders.product_id",
+          "right": "products.product_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {
+        "category": "products.category",
+        "channel": "orders.channel",
+        "region": "orders.region",
+        "month_utc": "orders.ordered_at"
+      },
+      "region_field": "orders.region",
+      "empty_value": 0,
+      "aggregates": [
+        {
+          "field": "refunds.amount_cents",
+          "aggregation": "sum",
+          "alias": "numerator_cents"
+        }
+      ],
+      "derived": [
+        {
+          "alias": "denominator_cents",
+          "numerator": "numerator_cents",
+          "operation": "total"
+        },
+        {
+          "alias": "value",
+          "numerator": "numerator_cents",
+          "operation": "share"
+        }
+      ]
+    },
+    "approved_refund_amount_rate": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "refunds.amount_cents",
+      "aggregation": "sum",
+      "time_field": "orders.ordered_at",
+      "grain_field": "orders.order_id",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        },
+        {
+          "left": "orders.product_id",
+          "right": "products.product_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {
+        "category": "products.category",
+        "channel": "orders.channel",
+        "region": "orders.region",
+        "month_utc": "orders.ordered_at"
+      },
+      "region_field": "orders.region",
+      "empty_value": 0,
+      "aggregates": [
+        {
+          "field": "refunds.amount_cents",
+          "aggregation": "sum",
+          "alias": "numerator_cents",
+          "rollup": "sum"
+        },
+        {
+          "field": "orders.paid_amount_cents",
+          "aggregation": "max",
+          "alias": "denominator_cents",
+          "rollup": "sum"
+        }
+      ],
+      "derived": [
+        {
+          "alias": "value",
+          "numerator": "numerator_cents",
+          "denominator": "denominator_cents",
+          "operation": "ratio"
+        }
+      ]
+    },
+    "approved_refund_campaign_attribution": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "refunds.amount_cents",
+      "aggregation": "sum",
+      "time_field": "orders.ordered_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        },
+        {
+          "left": "orders.order_id",
+          "right": "campaign_attributions.order_id",
+          "type": "left"
+        },
+        {
+          "left": "campaign_attributions.campaign_id",
+          "right": "campaigns.campaign_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {
+        "campaign": "campaigns.campaign_name"
+      },
+      "dimension_defaults": {
+        "campaign": "未归因"
+      },
+      "region_field": "orders.region",
+      "empty_value": 0,
+      "vm_step_budget": 1000000,
+      "aggregates": [
+        {
+          "field": "refunds.amount_cents",
+          "aggregation": "sum",
+          "alias": "numerator_cents",
+          "weight_field": "campaign_attributions.weight",
+          "null_weight": 1.0
+        }
+      ],
+      "derived": [
+        {
+          "alias": "denominator_cents",
+          "numerator": "numerator_cents",
+          "operation": "total"
+        },
+        {
+          "alias": "value",
+          "numerator": "numerator_cents",
+          "operation": "share"
+        }
+      ]
+    },
+    "approved_refund_cohort_summary": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "refunds.amount_cents",
+      "aggregation": "sum",
+      "time_field": "orders.ordered_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {},
+      "region_field": "orders.region",
+      "empty_value": 0,
+      "aggregates": [
+        {
+          "field": "refunds.amount_cents",
+          "aggregation": "sum",
+          "alias": "numerator_cents"
+        },
+        {
+          "field": "refunds.order_id",
+          "aggregation": "count",
+          "alias": "refunded_orders",
+          "distinct": true
+        },
+        {
+          "field": "orders.order_id",
+          "aggregation": "count",
+          "alias": "paid_orders",
+          "distinct": true
+        }
+      ]
+    },
+    "approved_refund_event_amount": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "refunds.amount_cents",
+      "aggregation": "sum",
+      "time_field": "refunds.refunded_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "inner"
+        }
+      ],
+      "filters": [
+        {
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        },
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {
+        "refund_day_utc": "refunds.refunded_at"
+      },
+      "region_field": "orders.region"
+    },
+    "approved_refund_order_counts": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "orders.order_id",
+      "aggregation": "count",
+      "time_field": "orders.ordered_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {},
+      "region_field": "orders.region",
+      "aggregates": [
+        {
+          "field": "orders.order_id",
+          "aggregation": "count",
+          "alias": "paid_orders",
+          "distinct": true
+        },
+        {
+          "field": "refunds.order_id",
+          "aggregation": "count",
+          "alias": "refunded_orders",
+          "distinct": true
+        }
+      ]
+    },
+    "approved_refund_order_rate": {
+      "kind": "aggregate",
+      "source_table": "orders",
+      "value_field": "orders.order_id",
+      "aggregation": "count",
+      "time_field": "orders.ordered_at",
+      "joins": [
+        {
+          "left": "orders.order_id",
+          "right": "refunds.order_id",
+          "type": "left"
+        },
+        {
+          "left": "orders.product_id",
+          "right": "products.product_id",
+          "type": "left"
+        }
+      ],
+      "join_filters": [
+        {
+          "join_index": 0,
+          "field": "refunds.status",
+          "operator": "eq",
+          "value": "approved"
+        }
+      ],
+      "filters": [
+        {
+          "field": "orders.status",
+          "operator": "eq",
+          "value": "paid"
+        }
+      ],
+      "dimensions": {
+        "category": "products.category",
+        "channel": "orders.channel",
+        "month_utc": "orders.ordered_at",
+        "region": "orders.region"
+      },
+      "region_field": "orders.region",
+      "aggregates": [
+        {
+          "field": "refunds.order_id",
+          "aggregation": "count",
+          "alias": "numerator",
+          "distinct": true
+        },
+        {
+          "field": "orders.order_id",
+          "aggregation": "count",
+          "alias": "denominator",
+          "distinct": true
+        }
+      ],
+      "derived": [
+        {
+          "alias": "value",
+          "numerator": "numerator",
+          "denominator": "denominator",
+          "operation": "ratio"
+        }
+      ]
+    },
+    "inventory_turnover": {
+      "kind": "reviewed_sql",
+      "variants": {
+        "all": "WITH bounds AS (\n    SELECT ? AS start_at, ? AS end_at, ? AS cogs_start_at, ? AS cogs_end_at\n), daily_inventory AS (\n    SELECT '全部' AS group_value,\n           i.local_date AS local_day, SUM(i.inventory_value_cents) AS inventory_value_cents\n    FROM inventory_daily_snapshots i CROSS JOIN bounds b\n    WHERE i.snapshot_at >= b.start_at AND i.snapshot_at < b.end_at\n    GROUP BY '全部', i.local_date\n), average_inventory AS (\n    SELECT group_value, AVG(inventory_value_cents) AS denominator_cents\n    FROM daily_inventory GROUP BY group_value\n), period_cogs AS (\n    SELECT '全部' AS group_value,\n           SUM(e.cogs_cents) AS numerator_cents\n    FROM inventory_cogs_events e CROSS JOIN bounds b\n    WHERE e.sold_at >= b.cogs_start_at AND e.sold_at < b.cogs_end_at\n    GROUP BY '全部'\n), groups AS (\n    SELECT group_value FROM average_inventory\n    UNION SELECT group_value FROM period_cogs\n)\nSELECT g.group_value, COALESCE(c.numerator_cents, 0) AS numerator_cents,\n       a.denominator_cents,\n       1.0 * COALESCE(c.numerator_cents, 0) / NULLIF(a.denominator_cents, 0) AS value\nFROM groups g\nLEFT JOIN average_inventory a ON a.group_value = g.group_value\nLEFT JOIN period_cogs c ON c.group_value = g.group_value\nORDER BY g.group_value LIMIT 100",
+        "inventory_category": "WITH bounds AS (\n    SELECT ? AS start_at, ? AS end_at, ? AS cogs_start_at, ? AS cogs_end_at\n), daily_inventory AS (\n    SELECT i.category AS group_value,\n           i.local_date AS local_day, SUM(i.inventory_value_cents) AS inventory_value_cents\n    FROM inventory_daily_snapshots i CROSS JOIN bounds b\n    WHERE i.snapshot_at >= b.start_at AND i.snapshot_at < b.end_at\n    GROUP BY i.category, i.local_date\n), average_inventory AS (\n    SELECT group_value, AVG(inventory_value_cents) AS denominator_cents\n    FROM daily_inventory GROUP BY group_value\n), period_cogs AS (\n    SELECT e.category AS group_value,\n           SUM(e.cogs_cents) AS numerator_cents\n    FROM inventory_cogs_events e CROSS JOIN bounds b\n    WHERE e.sold_at >= b.cogs_start_at AND e.sold_at < b.cogs_end_at\n    GROUP BY e.category\n), groups AS (\n    SELECT group_value FROM average_inventory\n    UNION SELECT group_value FROM period_cogs\n)\nSELECT g.group_value, COALESCE(c.numerator_cents, 0) AS numerator_cents,\n       a.denominator_cents,\n       1.0 * COALESCE(c.numerator_cents, 0) / NULLIF(a.denominator_cents, 0) AS value\nFROM groups g\nLEFT JOIN average_inventory a ON a.group_value = g.group_value\nLEFT JOIN period_cogs c ON c.group_value = g.group_value\nORDER BY g.group_value LIMIT 100"
+      },
+      "bindings": [
+        "start_boundary_utc",
+        "end_boundary_utc",
+        "start_boundary_utc",
+        "end_boundary_utc"
+      ],
+      "date_timezone": "Asia/Shanghai",
+      "allow_region": false
+    },
+    "marketing_net_roi": {
+      "kind": "reviewed_sql",
+      "variants": {
+        "all": "WITH bounds AS (\n    SELECT ? AS start_at, ? AS end_at, ? AS cogs_start_at, ? AS cogs_end_at\n), eligible_orders AS (\n    SELECT o.order_id, o.paid_amount_cents\n    FROM orders o CROSS JOIN bounds b\n    WHERE o.status = 'paid' AND o.ordered_at >= b.start_at AND o.ordered_at < b.end_at\n), valid_refunds AS (\n    SELECT r.refund_id, r.order_id, r.amount_cents\n    FROM refunds r CROSS JOIN data_meta m\n    WHERE r.status = 'approved' AND m.key = 'snapshot_at'\n      AND r.refunded_at < m.value AND r.recorded_at <= m.value\n), refund_reversals_by_refund AS (\n    SELECT rv.refund_id, SUM(rv.amount_cents) AS reversed_cents\n    FROM refund_reversals rv CROSS JOIN data_meta m\n    WHERE m.key = 'snapshot_at' AND rv.recorded_at <= m.value\n    GROUP BY rv.refund_id\n), net_refunds AS (\n    SELECT r.order_id, SUM(r.amount_cents - COALESCE(rv.reversed_cents, 0)) AS refund_cents\n    FROM valid_refunds r LEFT JOIN refund_reversals_by_refund rv ON rv.refund_id = r.refund_id\n    GROUP BY r.order_id\n), touch_revenue AS (\n    SELECT COALESCE(c.campaign_name, '未归因') AS group_value,\n           SUM((o.paid_amount_cents - COALESCE(r.refund_cents, 0)) *\n               CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS net_revenue_cents\n    FROM eligible_orders o\n    LEFT JOIN net_refunds r ON r.order_id = o.order_id\n    LEFT JOIN campaign_attributions a ON a.order_id = o.order_id\n    LEFT JOIN campaigns c ON c.campaign_id = a.campaign_id\n    GROUP BY COALESCE(c.campaign_name, '未归因')\n), spend_ranked AS (\n    SELECT s.business_event_id, s.revision, s.recorded_at, s.event_id, s.spend_cents,\n           s.event_status, s.campaign_id, ROW_NUMBER() OVER (\n        PARTITION BY s.business_event_id ORDER BY s.revision DESC, s.recorded_at DESC, s.event_id DESC\n    ) AS revision_rank\n    FROM campaign_spend_events s CROSS JOIN bounds b CROSS JOIN data_meta m\n    WHERE m.key = 'snapshot_at' AND s.spent_at >= b.cogs_start_at AND s.spent_at < b.cogs_end_at\n      AND s.recorded_at <= m.value\n), valid_spend AS (\n    SELECT s.campaign_id, s.spend_cents\n    FROM spend_ranked s WHERE s.revision_rank = 1 AND s.event_status = 'active'\n), spend_totals AS (\n    SELECT c.campaign_name AS group_value, SUM(s.spend_cents) AS spend_cents\n    FROM valid_spend s JOIN campaigns c ON c.campaign_id = s.campaign_id\n    GROUP BY c.campaign_name\n), campaign_keys AS (\n    SELECT group_value FROM touch_revenue UNION SELECT group_value FROM spend_totals\n), combined AS (\n    SELECT k.group_value, COALESCE(r.net_revenue_cents, 0) AS net_revenue_cents,\n           COALESCE(s.spend_cents, 0) AS spend_cents\n    FROM campaign_keys k\n    LEFT JOIN touch_revenue r ON r.group_value = k.group_value\n    LEFT JOIN spend_totals s ON s.group_value = k.group_value\n), grouped AS (\n    SELECT '全部' AS group_value, SUM(c.net_revenue_cents) AS net_revenue_cents,\n           SUM(c.spend_cents) AS spend_cents\n    FROM combined c\n)\nSELECT group_value, net_revenue_cents, spend_cents,\n       (net_revenue_cents - spend_cents) * 1.0 / NULLIF(spend_cents, 0) AS value\nFROM grouped ORDER BY group_value LIMIT 100",
+        "campaign": "WITH bounds AS (\n    SELECT ? AS start_at, ? AS end_at, ? AS cogs_start_at, ? AS cogs_end_at\n), eligible_orders AS (\n    SELECT o.order_id, o.paid_amount_cents\n    FROM orders o CROSS JOIN bounds b\n    WHERE o.status = 'paid' AND o.ordered_at >= b.start_at AND o.ordered_at < b.end_at\n), valid_refunds AS (\n    SELECT r.refund_id, r.order_id, r.amount_cents\n    FROM refunds r CROSS JOIN data_meta m\n    WHERE r.status = 'approved' AND m.key = 'snapshot_at'\n      AND r.refunded_at < m.value AND r.recorded_at <= m.value\n), refund_reversals_by_refund AS (\n    SELECT rv.refund_id, SUM(rv.amount_cents) AS reversed_cents\n    FROM refund_reversals rv CROSS JOIN data_meta m\n    WHERE m.key = 'snapshot_at' AND rv.recorded_at <= m.value\n    GROUP BY rv.refund_id\n), net_refunds AS (\n    SELECT r.order_id, SUM(r.amount_cents - COALESCE(rv.reversed_cents, 0)) AS refund_cents\n    FROM valid_refunds r LEFT JOIN refund_reversals_by_refund rv ON rv.refund_id = r.refund_id\n    GROUP BY r.order_id\n), touch_revenue AS (\n    SELECT COALESCE(c.campaign_name, '未归因') AS group_value,\n           SUM((o.paid_amount_cents - COALESCE(r.refund_cents, 0)) *\n               CASE WHEN a.campaign_id IS NULL THEN 1.0 ELSE a.weight END) AS net_revenue_cents\n    FROM eligible_orders o\n    LEFT JOIN net_refunds r ON r.order_id = o.order_id\n    LEFT JOIN campaign_attributions a ON a.order_id = o.order_id\n    LEFT JOIN campaigns c ON c.campaign_id = a.campaign_id\n    GROUP BY COALESCE(c.campaign_name, '未归因')\n), spend_ranked AS (\n    SELECT s.business_event_id, s.revision, s.recorded_at, s.event_id, s.spend_cents,\n           s.event_status, s.campaign_id, ROW_NUMBER() OVER (\n        PARTITION BY s.business_event_id ORDER BY s.revision DESC, s.recorded_at DESC, s.event_id DESC\n    ) AS revision_rank\n    FROM campaign_spend_events s CROSS JOIN bounds b CROSS JOIN data_meta m\n    WHERE m.key = 'snapshot_at' AND s.spent_at >= b.cogs_start_at AND s.spent_at < b.cogs_end_at\n      AND s.recorded_at <= m.value\n), valid_spend AS (\n    SELECT s.campaign_id, s.spend_cents\n    FROM spend_ranked s WHERE s.revision_rank = 1 AND s.event_status = 'active'\n), spend_totals AS (\n    SELECT c.campaign_name AS group_value, SUM(s.spend_cents) AS spend_cents\n    FROM valid_spend s JOIN campaigns c ON c.campaign_id = s.campaign_id\n    GROUP BY c.campaign_name\n), campaign_keys AS (\n    SELECT group_value FROM touch_revenue UNION SELECT group_value FROM spend_totals\n), combined AS (\n    SELECT k.group_value, COALESCE(r.net_revenue_cents, 0) AS net_revenue_cents,\n           COALESCE(s.spend_cents, 0) AS spend_cents\n    FROM campaign_keys k\n    LEFT JOIN touch_revenue r ON r.group_value = k.group_value\n    LEFT JOIN spend_totals s ON s.group_value = k.group_value\n), grouped AS (\n    SELECT c.group_value, SUM(c.net_revenue_cents) AS net_revenue_cents,\n           SUM(c.spend_cents) AS spend_cents\n    FROM combined c GROUP BY c.group_value\n)\nSELECT group_value, net_revenue_cents, spend_cents,\n       (net_revenue_cents - spend_cents) * 1.0 / NULLIF(spend_cents, 0) AS value\nFROM grouped ORDER BY group_value LIMIT 100"
+      },
+      "bindings": [
+        "start_boundary_utc",
+        "end_boundary_utc",
+        "start_boundary_utc",
+        "end_boundary_utc"
+      ],
+      "date_timezone": "UTC",
+      "allow_region": false
+    },
     "refund_amount_by_status": {
       "kind": "aggregate",
       "source_table": "orders",

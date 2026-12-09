@@ -80,7 +80,7 @@ def execute_readonly(
     if not database_path.is_file():
         raise QueryExecutionError("固定数据文件不存在；先运行 python data/seed.py。")
     try:
-        validate_sql(query.sql)
+        validate_sql(query.sql, max_ast_nodes=query.max_ast_nodes)
     except SQLPolicyError as exc:
         raise QueryExecutionError(f"SQL 策略拒绝：{exc}") from None
     uri = "file:" + quote(database_path.resolve().as_posix(), safe="/:\\") + "?mode=ro"

@@ -1,0 +1,480 @@
+{
+  "report_version": 1,
+  "status": "passed",
+  "catalog_version": "insightpilot-semantic-catalog-v3",
+  "catalog_sha256": "f7433dd9c49e82ee50c1ee57787ad4300b33b798af938b53c0d67b7644098527",
+  "known_data_versions": [
+    "insightpilot-enterprise-v1",
+    "insightpilot-inventory-v1",
+    "insightpilot-multidomain-v1",
+    "insightpilot-s0-v1"
+  ],
+  "metric_count": 11,
+  "errors": [],
+  "ambiguous_refund_rate_probe": {
+    "status": "clarified",
+    "choices": [
+      "approved_refund_order_rate",
+      "approved_refund_amount_rate"
+    ],
+    "model_calls": 0
+  },
+  "model_calls": 0,
+  "metrics": [
+    {
+      "metric_id": "approved_refund_amount",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "所选时间窗口内的批准退款金额之和",
+      "numerator_definition": "所选时间窗口内的批准退款金额之和",
+      "denominator_definition": "不适用；该指标为金额或计数聚合",
+      "time_basis": "按计划选择下单时间或退款事件时间",
+      "grain": "订单 cohort",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds",
+        "products"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.product_id",
+        "orders.status",
+        "orders.ordered_at",
+        "orders.region",
+        "orders.channel",
+        "products.category",
+        "products.product_id",
+        "refunds.order_id",
+        "refunds.refunded_at",
+        "refunds.amount_cents",
+        "refunds.status"
+      ],
+      "valid_dimensions": [
+        "category",
+        "channel",
+        "region",
+        "month_utc"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_amount_contribution",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "分组批准退款金额 / 同切片全部批准退款金额",
+      "numerator_definition": "分组批准退款金额",
+      "denominator_definition": "同切片全部批准退款金额",
+      "time_basis": "下单时间（UTC）",
+      "grain": "订单 cohort",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds",
+        "products"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.status",
+        "orders.ordered_at",
+        "orders.region",
+        "orders.channel",
+        "products.product_id",
+        "products.category",
+        "refunds.order_id",
+        "refunds.amount_cents",
+        "refunds.status"
+      ],
+      "valid_dimensions": [
+        "category",
+        "channel",
+        "region",
+        "month_utc"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_amount_rate",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "批准退款金额 / 对应订单实付金额",
+      "numerator_definition": "批准退款金额",
+      "denominator_definition": "对应订单实付金额",
+      "time_basis": "下单时间（UTC）",
+      "grain": "订单 cohort",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds",
+        "products"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.product_id",
+        "orders.status",
+        "orders.ordered_at",
+        "orders.paid_amount_cents",
+        "orders.region",
+        "orders.channel",
+        "products.product_id",
+        "products.category",
+        "refunds.order_id",
+        "refunds.amount_cents",
+        "refunds.status"
+      ],
+      "valid_dimensions": [
+        "category",
+        "channel",
+        "region",
+        "month_utc"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_campaign_attribution",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "订单批准退款金额按有效 campaign touch 权重分摊；缺失 attribution 单独列示",
+      "numerator_definition": "订单批准退款金额按有效 campaign touch 权重分摊；缺失 attribution 单独列示",
+      "denominator_definition": "不适用；该指标为金额或计数聚合",
+      "time_basis": "下单时间（UTC）",
+      "grain": "订单 × campaign attribution",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#多触点活动归因",
+      "source_tables": [
+        "orders",
+        "refunds",
+        "campaign_attributions",
+        "campaigns"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "refunds.amount_cents",
+        "refunds.status",
+        "refunds.refunded_at",
+        "refunds.recorded_at",
+        "campaign_attributions.weight",
+        "campaigns.campaign_name"
+      ],
+      "valid_dimensions": [
+        "campaign"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_cohort_summary",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "批准退款金额、去重退款订单数和已支付订单数",
+      "numerator_definition": "批准退款金额、去重退款订单数和已支付订单数",
+      "denominator_definition": "不适用；该指标为金额或计数聚合",
+      "time_basis": "下单时间（UTC）",
+      "grain": "订单 cohort",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.status",
+        "orders.ordered_at",
+        "orders.region",
+        "orders.paid_amount_cents",
+        "refunds.order_id",
+        "refunds.amount_cents",
+        "refunds.status"
+      ],
+      "valid_dimensions": [],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_event_amount",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "退款事件日的批准退款金额之和",
+      "numerator_definition": "退款事件日的批准退款金额之和",
+      "denominator_definition": "不适用；该指标为金额或计数聚合",
+      "time_basis": "退款发生时间（UTC）",
+      "grain": "退款事件日",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.status",
+        "orders.region",
+        "refunds.order_id",
+        "refunds.refunded_at",
+        "refunds.amount_cents",
+        "refunds.status"
+      ],
+      "valid_dimensions": [
+        "refund_day_utc"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_order_counts",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "已支付订单数；有至少一笔批准退款的去重订单数",
+      "numerator_definition": "已支付订单数；有至少一笔批准退款的去重订单数",
+      "denominator_definition": "不适用；该指标为金额或计数聚合",
+      "time_basis": "下单时间（UTC）",
+      "grain": "订单 cohort",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.status",
+        "orders.ordered_at",
+        "orders.region",
+        "refunds.order_id",
+        "refunds.status"
+      ],
+      "valid_dimensions": [],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "approved_refund_order_rate",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "至少有一笔批准退款的已支付订单数 / 全部符合条件的已支付订单数",
+      "numerator_definition": "至少有一笔批准退款的已支付订单数",
+      "denominator_definition": "全部符合条件的已支付订单数",
+      "time_basis": "下单时间（UTC）",
+      "grain": "订单 cohort",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds",
+        "products"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.product_id",
+        "orders.status",
+        "orders.ordered_at",
+        "orders.region",
+        "orders.channel",
+        "products.category",
+        "products.product_id",
+        "refunds.order_id",
+        "refunds.status"
+      ],
+      "valid_dimensions": [
+        "category",
+        "channel",
+        "region",
+        "month_utc"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "inventory_turnover",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-11-01",
+      "business_domain": "库存分析",
+      "formula": "期间销售成本 / 期间可用库存日账面金额均值；各自然日先汇总库存，再对有效日取均值",
+      "numerator_definition": "本地日期区间左闭右开内已记录销售成本之和",
+      "denominator_definition": "区间内每个本地日先汇总有效库存快照，再对有效日均值；NULL 日不计，零值计入",
+      "time_basis": "Asia/Shanghai 本地日期；库存按每日快照，销售成本按发生时间",
+      "grain": "商品类别 × Asia/Shanghai 自然日",
+      "timezone": "Asia/Shanghai",
+      "definition_source": "docs/product-contract.md#库存周转率ip-2-离线切片",
+      "source_tables": [
+        "inventory_daily_snapshots",
+        "inventory_cogs_events"
+      ],
+      "lineage": [
+        "inventory_daily_snapshots.category",
+        "inventory_daily_snapshots.local_date",
+        "inventory_daily_snapshots.snapshot_at",
+        "inventory_daily_snapshots.inventory_value_cents",
+        "inventory_cogs_events.sold_at",
+        "inventory_cogs_events.cogs_cents"
+      ],
+      "valid_dimensions": [
+        "inventory_category"
+      ],
+      "access_scopes": [
+        "inventory:read"
+      ],
+      "freshness": "只使用所选本地日期区间内记录的合成日快照；不代表实时库存",
+      "required_data_versions": [
+        "insightpilot-inventory-v1"
+      ]
+    },
+    {
+      "metric_id": "marketing_net_roi",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-01-01",
+      "business_domain": "营销 ROI",
+      "formula": "(按触点权重分摊的订单净收入 - 去重后活动费用) / 去重后活动费用",
+      "numerator_definition": "按 campaign touch 权重分摊的 paid_amount_cents，减批准退款，再减有效 spend_cents",
+      "denominator_definition": "spent_at 落在请求 UTC 区间、recorded_at 不晚于数据快照，按 business_event_id 取最新修订后的费用",
+      "time_basis": "订单下单时间与活动费用发生时间（UTC）；退款按发生时间并以数据快照截断",
+      "grain": "campaign × UTC 期间",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#营销净投资回报率",
+      "source_tables": [
+        "orders",
+        "refunds",
+        "refund_reversals",
+        "campaign_attributions",
+        "campaigns",
+        "campaign_spend_events",
+        "data_meta"
+      ],
+      "lineage": [
+        "orders.paid_amount_cents",
+        "refunds.amount_cents",
+        "refunds.status",
+        "refunds.refunded_at",
+        "refunds.recorded_at",
+        "refund_reversals.amount_cents",
+        "refund_reversals.recorded_at",
+        "campaign_attributions.weight",
+        "campaign_spend_events.spend_cents",
+        "campaign_spend_events.business_event_id",
+        "campaign_spend_events.revision",
+        "campaign_spend_events.recorded_at",
+        "campaign_spend_events.event_status",
+        "data_meta.value"
+      ],
+      "valid_dimensions": [
+        "campaign"
+      ],
+      "access_scopes": [
+        "marketing:read"
+      ],
+      "freshness": "使用 data_meta.snapshot_at；晚于快照入库的退款撤销或费用修订不计入",
+      "required_data_versions": [
+        "insightpilot-multidomain-v1"
+      ]
+    },
+    {
+      "metric_id": "refund_amount_by_status",
+      "definition_version": "1.0.0",
+      "effective_from": "2026-10-01",
+      "business_domain": "退款分析",
+      "formula": "按退款状态汇总退款记录金额；批准指标只计 approved",
+      "numerator_definition": "按退款状态汇总退款记录金额；批准指标只计 approved",
+      "denominator_definition": "不适用；该指标为金额或计数聚合",
+      "time_basis": "退款发生时间（UTC）",
+      "grain": "退款记录状态",
+      "timezone": "UTC",
+      "definition_source": "docs/product-contract.md#指标字典与口径",
+      "source_tables": [
+        "orders",
+        "refunds"
+      ],
+      "lineage": [
+        "orders.order_id",
+        "orders.status",
+        "orders.region",
+        "refunds.order_id",
+        "refunds.refunded_at",
+        "refunds.amount_cents",
+        "refunds.status"
+      ],
+      "valid_dimensions": [
+        "refund_status"
+      ],
+      "access_scopes": [
+        "refund:read"
+      ],
+      "freshness": "固定数据契约；无生产 freshness SLA 或实时性保证",
+      "required_data_versions": [
+        "insightpilot-s0-v1",
+        "insightpilot-enterprise-v1",
+        "insightpilot-multidomain-v1"
+      ]
+    }
+  ],
+  "boundary_manifest_sha256": "16eab8dc46d6f294d8e0c8883e095be13df17988ddd23e21b3db0cf8d6b4d393"
+}

@@ -89,7 +89,7 @@ def compare(case: dict, gold: dict, result: dict) -> dict:
         dates_ok = (plan.get("start_date_inclusive") == gold["analysis_start"] and
                     plan.get("end_date_exclusive") == gold["analysis_end_exclusive"])
         actual_rows = {row.get("group_value"): row for row in result.get("rows", [])}
-        expected_rows = {row.get("group_value"): row for row in gold["expected_rows"]}
+        expected_rows = {row.get("group_value", "全部"): row for row in gold["expected_rows"]}
         numeric_ok = set(actual_rows) == set(expected_rows) and all(
             all(_value_matches(actual_rows[group].get(key), value)
                 for key, value in expected.items() if key != "group_value")

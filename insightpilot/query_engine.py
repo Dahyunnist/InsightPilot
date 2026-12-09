@@ -174,7 +174,7 @@ class PostgresQueryEngine:
         if cancel_event is not None and cancel_event.is_set():
             raise QueryCancelledError("分析已取消。")
         try:
-            validate_sql(query.sql)
+            validate_sql(query.sql, max_ast_nodes=query.max_ast_nodes)
             from sqlglot import exp, parse_one
 
             placeholders = list(parse_one(query.sql, read="sqlite").find_all(exp.Placeholder))

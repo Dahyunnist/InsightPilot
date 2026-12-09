@@ -30,11 +30,11 @@ class FakeConnection:
         self.calls.append((sql, tuple(params)))
         if "FROM data_meta" in sql:
             return self
-        if self.error and "FROM orders" in sql:
+        if self.error and ("FROM orders" in sql or 'FROM "orders"' in sql):
             raise self.error
         if "information_schema.columns" in sql:
             return self
-        if sql.startswith("SELECT ") and "FROM orders" in sql:
+        if sql.startswith("SELECT ") and ("FROM orders" in sql or 'FROM "orders"' in sql):
             return self
         return self
 
@@ -116,8 +116,14 @@ class QueryEngineTests(unittest.TestCase):
         for plan in plans:
             with self.subTest(metric=plan.metric_id):
                 sql = compile_query(plan).sql
-                self.assertIn("JOIN refunds r ON", sql)
-                self.assertNotIn("CROSS JOIN refunds r ON", sql)
+                if plan.metric_id == "approved_refund_amount_rate":
+                    self.assertIn('LEFT JOIN "refunds" t1 ON', sql)
+                else:
+                    self.assertIn('LEFT JOIN "refunds" t1 ON', sql)
+                    self.assertIn('LEFT JOIN "campaign_attributions" t2 ON', sql)
+                    self.assertIn('LEFT JOIN "campaigns" t3 ON', sql)
+                    self.assertIn("COALESCE(t3.\"campaign_name\", '未归因')", sql)
+                    self.assertIn("approved", compile_query(plan).params)
 
     def test_postgres_adapter_is_query_engine_and_binds_scope_and_parameters(self):
         connection = FakeConnection([("全部", 0.25)])
@@ -204,7 +210,7 @@ class QueryEngineTests(unittest.TestCase):
             ("SELECT set_config('app.tenant_id', %s, true)", ("tenant-b",)),
         ])
         query_calls = [index for index, (sql, _params) in enumerate(connection.calls)
-                       if "FROM orders" in sql and "LIMIT 100" in sql]
+                       if ('FROM orders' in sql or 'FROM "orders"' in sql) and "LIMIT 100" in sql]
         scope_indexes = [index for index, (sql, _params) in enumerate(connection.calls)
                          if sql == "SELECT set_config('app.tenant_id', %s, true)"]
         self.assertEqual(len(query_calls), 2)

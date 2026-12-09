@@ -9,7 +9,6 @@ from threading import Event
 from .planner import QueryPlan
 from .marketing_oracle import calculate_marketing_net_roi
 from .inventory_oracle import calculate_inventory_turnover
-from .metrics import METRICS
 from .runner import execute_readonly
 from .sql import CompiledQuery
 from .semantic_model import _validate_declarative_template, load_semantic_model
@@ -258,7 +257,14 @@ def _verify_declarative_aggregate(plan: QueryPlan, rows: list[dict], database_pa
         from .runner import QueryCancelledError
         raise QueryCancelledError("分析已取消。")
     references = [template["value_field"], template["time_field"]]
+    if template.get("grain_field"):
+        references.append(template["grain_field"])
+    for item in template.get("aggregates", []):
+        references.append(item["field"])
+        if "weight_field" in item:
+            references.append(item["weight_field"])
     references.extend(item["field"] for item in template["filters"])
+    references.extend(item["field"] for item in template.get("join_filters", []))
     for join in template["joins"]:
         references.extend((join["left"], join["right"]))
     dimension_field = template["dimensions"].get(plan.dimension) if plan.dimension else None
@@ -268,7 +274,7 @@ def _verify_declarative_aggregate(plan: QueryPlan, rows: list[dict], database_pa
     if dimension_field:
         references.append(dimension_field)
     if plan.region is not None:
-        region_field = template["dimensions"].get("region")
+        region_field = template.get("region_field") or template["dimensions"].get("region")
         if region_field is None:
             return {"passed": False, "method": "declarative_oracle_unsupported",
                     "checks": {"region_supported": False}}
@@ -279,6 +285,9 @@ def _verify_declarative_aggregate(plan: QueryPlan, rows: list[dict], database_pa
         if column not in columns_by_table.setdefault(table, []):
             columns_by_table[table].append(column)
     uri = database_path.resolve().as_uri() + "?mode=ro"
+    time_field = template["time_field"]
+    time_table, time_column = time_field.split(".", 1)
+    start, end = plan.start_date + "T00:00:00Z", plan.end_date + "T00:00:00Z"
     connection = sqlite3.connect(uri, uri=True)
     connection.row_factory = sqlite3.Row
     try:
@@ -286,36 +295,48 @@ def _verify_declarative_aggregate(plan: QueryPlan, rows: list[dict], database_pa
         table_rows = {}
         for table, columns in columns_by_table.items():
             sql = f'SELECT {", ".join(chr(34) + name + chr(34) for name in columns)} FROM "{table}"'
-            table_rows[table] = [dict(row) for row in connection.execute(sql)]
+            if table == source and time_table == source:
+                sql += f' WHERE "{time_column}" >= ? AND "{time_column}" < ?'
+                selected_rows = connection.execute(sql, (start, end))
+            else:
+                selected_rows = connection.execute(sql)
+            table_rows[table] = [dict(row) for row in selected_rows]
     finally:
         connection.close()
 
     joined_rows = [{f"{source}.{column}": value for column, value in row.items()}
                    for row in table_rows[source]]
-    for join in template["joins"]:
+    for join_number, join in enumerate(template["joins"]):
         left_ref, right_ref = join["left"], join["right"]
         right_table = right_ref.split(".", 1)[0]
-        join_index = right_ref.split(".", 1)[1]
+        right_key = right_ref.split(".", 1)[1]
         right_fields = columns_by_table[right_table]
+        right_rows_by_key: dict[object, list[dict]] = {}
+        for right_row in table_rows[right_table]:
+            right_rows_by_key.setdefault(right_row.get(right_key), []).append(right_row)
         expanded = []
         for left_row in joined_rows:
             matched = False
             left_value = left_row.get(left_ref)
             if left_value is not None:
-                for right_row in table_rows[right_table]:
-                    if right_row.get(join_index) == left_value:
-                        expanded.append({**left_row, **{
-                            f"{right_table}.{column}": value for column, value in right_row.items()
-                        }})
-                        matched = True
+                for right_row in right_rows_by_key.get(left_value, []):
+                    accepted_join = all(
+                        right_row.get(item["field"].split(".", 1)[1]) == item["value"]
+                        for item in template.get("join_filters", [])
+                        if item["join_index"] == join_number
+                    )
+                    if not accepted_join:
+                        continue
+                    expanded.append({**left_row, **{
+                        f"{right_table}.{column}": value for column, value in right_row.items()
+                    }})
+                    matched = True
             if not matched and join["type"] == "left":
                 expanded.append({**left_row, **{f"{right_table}.{column}": None for column in right_fields}})
         joined_rows = expanded
 
-    time_field = template["time_field"]
     value_field = template["value_field"]
-    start, end = plan.start_date + "T00:00:00Z", plan.end_date + "T00:00:00Z"
-    groups: dict[object, list[object]] = {}
+    groups: dict[object, list[dict]] = {}
     for source_row in joined_rows:
         if cancel_event is not None and cancel_event.is_set():
             from .runner import QueryCancelledError
@@ -334,39 +355,132 @@ def _verify_declarative_aggregate(plan: QueryPlan, rows: list[dict], database_pa
                 break
         if not accepted:
             continue
-        if plan.region is not None and source_row.get(
-                template["dimensions"]["region"].split(".", 1)[1]) != plan.region:
+        region_field = template.get("region_field") or template["dimensions"].get("region")
+        if plan.region is not None and (region_field is None or source_row.get(region_field) != plan.region):
             continue
         group = source_row.get(dimension_field) if dimension_field else "全部"
-        groups.setdefault(group, []).append(source_row.get(value_field))
+        if group is None and plan.dimension in template.get("dimension_defaults", {}):
+            group = template["dimension_defaults"][plan.dimension]
+        expression = semantic_model["dimensions"].get(plan.dimension, {}).get("expression") if plan.dimension else None
+        if group is not None and expression == "utc_day":
+            group = str(group)[:10]
+        elif group is not None and expression == "utc_month":
+            group = str(group)[:7]
+        groups.setdefault(group, []).append(source_row)
 
     if not dimension_field and not groups:
         groups["全部"] = []
-    aggregate = template["aggregation"]
+    aggregate_specs = template.get("aggregates") or [{
+        "field": value_field,
+        "aggregation": template["aggregation"],
+        "alias": "amount_cents" if template["aggregation"] == "sum" else "value",
+    }]
     expected = {}
-    for group, values in groups.items():
-        present = [value for value in values if value is not None]
-        if aggregate == "count":
-            result = len(present)
-        elif not present:
-            result = None
-        elif aggregate == "sum":
-            result = sum(present)
-        elif aggregate == "avg":
-            result = sum(present) / len(present)
-        elif aggregate == "min":
-            result = min(present)
-        else:
-            result = max(present)
-        expected[group] = result
-    actual = {row.get("group_value"): row.get("amount_cents" if aggregate == "sum" else "value")
+    for group, source_rows in groups.items():
+        expected[group] = {}
+        if template.get("grain_field"):
+            by_grain: dict[object, list[dict]] = {}
+            for row in source_rows:
+                by_grain.setdefault(row.get(template["grain_field"]), []).append(row)
+            per_grain = []
+            for grain_rows in by_grain.values():
+                grain_values = {}
+                for spec in aggregate_specs:
+                    present = [row.get(spec["field"]) for row in grain_rows
+                               if row.get(spec["field"]) is not None]
+                    aggregate = spec["aggregation"]
+                    if aggregate == "count":
+                        value = len(set(present)) if spec.get("distinct", False) else len(present)
+                    elif not present:
+                        value = template.get("empty_value")
+                    elif aggregate == "sum":
+                        value = sum(present)
+                    elif aggregate == "avg":
+                        value = sum(present) / len(present)
+                    elif aggregate == "min":
+                        value = min(present)
+                    else:
+                        value = max(present)
+                    grain_values[spec["alias"]] = value
+                per_grain.append(grain_values)
+            for spec in aggregate_specs:
+                values = [row[spec["alias"]] for row in per_grain if row[spec["alias"]] is not None]
+                expected[group][spec["alias"]] = sum(values) if values else template.get("empty_value")
+            for item in template.get("derived", []):
+                numerator = expected[group][item["numerator"]]
+                denominator = expected[group][item["denominator"]]
+                expected[group][item["alias"]] = (
+                    float(numerator) / float(denominator)
+                    if numerator is not None and denominator not in (None, 0) else None
+                )
+            continue
+        for spec in aggregate_specs:
+            if "weight_field" in spec:
+                present = [
+                    (row.get(spec["field"]) or 0)
+                    * (row[spec["weight_field"]]
+                       if row.get(spec["weight_field"]) is not None else spec["null_weight"])
+                    for row in source_rows
+                ]
+            else:
+                present = [row.get(spec["field"]) for row in source_rows
+                           if row.get(spec["field"]) is not None]
+            if spec.get("distinct", False):
+                present = list(dict.fromkeys(present))
+            aggregate = spec["aggregation"]
+            if aggregate == "count":
+                result = len(present)
+            elif not present:
+                result = template.get("empty_value")
+            elif aggregate == "sum":
+                result = sum(present)
+            elif aggregate == "avg":
+                result = sum(present) / len(present)
+            elif aggregate == "min":
+                result = min(present)
+            else:
+                result = max(present)
+            expected[group][spec["alias"]] = result
+        for item in template.get("derived", []):
+            numerator = expected[group][item["numerator"]]
+            if item["operation"] == "share":
+                numerator_spec = next(spec for spec in aggregate_specs
+                                      if spec["alias"] == item["numerator"])
+                denominator = sum(
+                    ((source_row.get(numerator_spec["field"]) or 0)
+                     * (source_row[numerator_spec["weight_field"]]
+                        if source_row.get(numerator_spec.get("weight_field")) is not None
+                        else numerator_spec.get("null_weight", 1)))
+                    for group_rows in groups.values() for source_row in group_rows
+                )
+            elif item["operation"] == "total":
+                numerator_spec = next(spec for spec in aggregate_specs
+                                      if spec["alias"] == item["numerator"])
+                denominator = sum(
+                    ((source_row.get(numerator_spec["field"]) or 0)
+                     * (source_row[numerator_spec["weight_field"]]
+                        if source_row.get(numerator_spec.get("weight_field")) is not None
+                        else numerator_spec.get("null_weight", 1)))
+                    for group_rows in groups.values() for source_row in group_rows
+                )
+                expected[group][item["alias"]] = denominator
+                continue
+            else:
+                denominator = expected[group][item["denominator"]]
+            expected[group][item["alias"]] = (
+                float(numerator) / float(denominator)
+                if numerator is not None and denominator not in (None, 0) else None
+            )
+    output_aliases = [spec["alias"] for spec in aggregate_specs]
+    output_aliases.extend(item["alias"] for item in template.get("derived", []))
+    actual = {row.get("group_value"): {alias: row.get(alias) for alias in output_aliases}
               for row in rows}
     groups_match = actual.keys() == expected.keys()
     values_match = groups_match and all(
-        (actual[key] is None and expected[key] is None)
-        or (actual[key] is not None and expected[key] is not None
-            and abs(float(actual[key]) - float(expected[key])) <= 1e-9)
-        for key in expected
+        (actual[group][alias] is None and expected[group][alias] is None)
+        or (actual[group][alias] is not None and expected[group][alias] is not None
+            and abs(float(actual[group][alias]) - float(expected[group][alias])) <= 1e-9)
+        for group in expected for alias in expected[group]
     )
     return {"passed": groups_match and values_match, "method": "independent_python_declarative_aggregate",
             "checks": {"groups_match": groups_match, "aggregate_values_match": values_match}}
@@ -379,7 +493,8 @@ def verify_result(plan: QueryPlan, rows: list[dict], database_path, cancel_event
     rows = [{key: float(value) if isinstance(value, Decimal) else value for key, value in row.items()}
             for row in rows]
     model = semantic_model or load_semantic_model()
-    if plan.metric_id in model.get("query_templates", {}) and plan.metric_id not in METRICS:
+    template = model.get("query_templates", {}).get(plan.metric_id)
+    if isinstance(template, dict) and template.get("kind") == "aggregate":
         return _verify_declarative_aggregate(plan, rows, database_path, model, cancel_event,
                                              backend_name, reference_identity_verified)
     if plan.metric_id == "inventory_turnover":

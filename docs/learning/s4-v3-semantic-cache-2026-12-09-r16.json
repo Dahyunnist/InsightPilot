@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "suite_id": "s4-v3-30",
+  "evidence_kind": "deterministic_rule_planner_cold_warm_semantic_cache",
+  "evaluator_source_sha256": "9792ae18f3a51f9d5824b05365bc4aadd4b08e0986bcd67d15c2001d698742a6",
+  "semantic_model_sha256": "890235cd8f072c60367cef903f95fa25e441522bda1b01682607d6d2d43f5621",
+  "runtime_sources_sha256": {
+    "insightpilot/agent.py": "8c513d06814ef7651ee1e2c999285fd7756105905b185fa08a07c23ea03ac2f6",
+    "insightpilot/verification.py": "066fd4e77faca26abfa8b0615e6829b0a4cd8519c987943426b1a2bc6088f569",
+    "insightpilot/sql.py": "6bb11e7f0469fb1b95c656aa0251d1a43dc9a69bab9e98428d65f1850f9a3f2a",
+    "insightpilot/query_engine.py": "cb1bd5ece1ff46c2d9223e23278f88d575bb728870f1cb951525dfd48fb81e50",
+    "insightpilot/runner.py": "3cb63c2041b199e807225eeb69eac4092f102129a9b3965b9fcdb45db710ee35"
+  },
+  "data_version": "insightpilot-enterprise-v1",
+  "data_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "observed_model_cost_usd": 0,
+  "model_cost_savings_measured": false,
+  "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+  "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+  "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+  "database_fingerprint": "c2d4e473ae87a03f0c252c464b1d1fac393b7da58fbc982935708137d622aa92",
+  "order_count": 50000,
+  "case_count_per_pass": 30,
+  "cases_run": 60,
+  "cold": {
+    "passed": 30,
+    "planner_invocations": 23,
+    "cache_hits": 0,
+    "latency_ms": {
+      "p50": 11.6525,
+      "p95_nearest_rank": 39.537,
+      "max": 49.706
+    }
+  },
+  "warm": {
+    "passed": 30,
+    "planner_invocations": 8,
+    "cache_hits": 15,
+    "cache_hit_rate_among_answered": 1.0,
+    "latency_ms": {
+      "p50": 11.445500000000001,
+      "p95_nearest_rank": 39.933,
+      "max": 54.319
+    }
+  },
+  "status_and_oracle_results_stable": true,
+  "audit_jsonl": "docs/learning/s4-v3-semantic-cache-2026-12-09-r16.audit.jsonl",
+  "audit_sha256": "a598043542d83964c7d6b63f9a6c3aa6348dc49612114554f51bfdd0a091d46d",
+  "sample_boundary": "30 frozen synthetic S4 v3 cases; deterministic RulePlanner, SQLite and independent SQL oracle. No LLM cost or model-latency effect was measured."
+}

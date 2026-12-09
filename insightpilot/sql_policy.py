@@ -13,7 +13,7 @@ ALLOWED_CTES = {"eligible_orders", "approved_refunds", "refunds_by_order", "base
                 "campaign_totals", "grouped", "refund_by_order", "valid_refunds",
                 "refund_reversals_by_refund", "net_refunds", "touch_revenue", "spend_ranked",
                 "valid_spend", "spend_totals", "campaign_keys", "combined", "totals", "daily_inventory",
-                "average_inventory", "period_cogs", "groups"}
+                "average_inventory", "period_cogs", "groups", "bounds"}
 ALLOWED_COLUMNS = {
     "order_id", "paid_amount_cents", "product_id", "category", "channel", "region",
     "ordered_at", "status", "amount_cents", "refund_cents", "group_value",
@@ -26,8 +26,10 @@ ALLOWED_COLUMNS = {
     "refund_id", "reversal_id", "reversed_at", "snapshot_at", "key", "value",
     "net_revenue_cents", "reversed_cents", "revision_rank", "spent_at",
     "local_date", "inventory_value_cents", "sold_at", "cogs_cents", "local_day",
+    "group_mode",
+    "cogs_start_at", "cogs_end_at",
 }
-ALLOWED_FUNCTIONS = {"COUNT", "SUM", "AVG", "COALESCE", "NULLIF", "SUBSTR", "SUBSTRING", "ABS", "ROUND",
+ALLOWED_FUNCTIONS = {"COUNT", "SUM", "AVG", "MAX", "COALESCE", "NULLIF", "SUBSTR", "SUBSTRING", "ABS", "ROUND",
                      "DATETIME", "CASE", "IF", "ROWNUMBER", "ROW_NUMBER"}
 MAX_SQL_CHARS = 20_000
 MAX_AST_NODES = 500
@@ -38,7 +40,9 @@ class SQLPolicyError(ValueError):
     """Query violates the S2 allowlist."""
 
 
-def validate_sql(sql: str) -> None:
+def validate_sql(sql: str, *, max_ast_nodes: int = MAX_AST_NODES) -> None:
+    if not isinstance(max_ast_nodes, int) or not MAX_AST_NODES <= max_ast_nodes <= 600:
+        raise SQLPolicyError("SQL AST node limit is outside the approved range")
     if not isinstance(sql, str) or not sql.strip() or len(sql) > MAX_SQL_CHARS:
         raise SQLPolicyError("SQL is empty or exceeds the size limit")
     try:
@@ -51,7 +55,7 @@ def validate_sql(sql: str) -> None:
     if not isinstance(tree, exp.Select):
         raise SQLPolicyError("Only SELECT queries are allowed")
     nodes = list(tree.walk())
-    if len(nodes) > MAX_AST_NODES:
+    if len(nodes) > max_ast_nodes:
         raise SQLPolicyError("SQL AST exceeds the node limit")
     if any(isinstance(node, (exp.DML, exp.DDL, exp.Command)) for node in nodes):
         raise SQLPolicyError("DDL and DML are not allowed")
