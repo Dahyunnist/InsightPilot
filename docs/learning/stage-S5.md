@@ -82,4 +82,8 @@ SQLite schema 检查现在先验证核心表，再读取 `data_meta.data_version
 
 `SemanticPlanCache` 的键包含规范化问题、tenant、permission scope、授权地区、数据版本/指纹和 catalog 版本；TTL 与最大条目数均有确定性边界测试。每次命中仍经过权限、编译和只读执行路径。JSONL 审计仅输出固定状态字段、SQL 哈希、缓存命中、行数和耗时，不记录问题、SQL 或结果正文。
 
+## 2026-12-09 营销指标 PostgreSQL parity
+
+`marketing_net_roi` 的审阅静态 SQL 已在两个独立合成租户上完成 SQLite/PostgreSQL 严格结果对照，并匹配独立 Python oracle；租户 RLS、无租户上下文、只读角色和容器/网络清理均通过，临时卷保留。0 模型调用。证据绑定 verifier 与 SQL compiler 哈希，来源提交 `688851ef637b20c4495ab2617e8dfd9386f70dfa`；汇总与清理记录见 [营销 ROI parity 报告](../../reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json) 和 [清理报告](../../reports/ip1-marketing-net-roi-postgres-host-2026-12-09.cleanup.json)。这只验收该静态 SQL 指标及小型合成 fixture；通用声明式 PostgreSQL JOIN 的独立 oracle 仍未实现并保持 fail closed。该结果不证明生产数据、性能或泛化。
+
 S4 语义缓存 r4 在 50,000 单固定合成数据库上运行 30 题冷/热共 60 次，RulePlanner 与独立 oracle 均为 30/30；模型调用为 0。报告及首条审计 metadata 绑定 evaluator 源码 SHA、语义 YAML SHA、数据指纹和审计 SHA；冷/热 P95 为 27.888/20.323 ms，热态 15/15 个已回答样本命中缓存。报告合同与配置一致性回归通过；这些数据只证明本机合成规则路径，不证明模型成本节省、模型延迟或生产 SLA。报告见 [S4 r4 聚合结果](../../reports/s4-v3-semantic-cache-2026-12-07-r4.json)。
