@@ -198,6 +198,34 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertEqual(cleanup["network_count"], 0)
         self.assertFalse(cleanup["volumes_removed"])
 
+    def test_20261209_r4_host_report_binds_latest_source_and_cleanup(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09-r4.json")
+                            .read_text(encoding="utf-8-sig"))
+        cleanup = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09-r4.cleanup.json")
+                             .read_text(encoding="utf-8-sig"))
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["source_git_sha"], "3a72914302da7f98ae58585d7ebc8a224cb3edd1")
+        self.assertTrue(report["source_worktree_dirty"])
+        self.assertEqual(report["runner_sha256"], hashlib.sha256(
+            (root / "scripts/run_ip1_sqlite_postgres_parity.ps1").read_bytes()).hexdigest())
+        self.assertEqual(report["verifier_sha256"], hashlib.sha256(
+            (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
+        self.assertEqual(report["declarative_join_parity"]["metric_id"], "refund_amount_by_status")
+        for tenant in ("tenant-a", "tenant-b"):
+            self.assertTrue(report["declarative_join_parity"]["tenants"][tenant]
+                            ["strict_equal_to_independent_oracle"])
+            probes = report["tenant_rls"]["probes"][tenant]
+            self.assertEqual(probes["foreign_orders"], 0)
+            self.assertEqual(probes["foreign_refunds"], 0)
+        self.assertEqual(report["tenant_rls"]["probes"]["missing"]["visible_orders"], 0)
+        self.assertEqual(report["tenant_rls"]["probes"]["missing"]["visible_refunds"], 0)
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+
     def test_20261209_marketing_yaml_sql_parity_binds_run_time_sources_and_cleanup(self):
         root = Path(__file__).resolve().parents[1]
         report = json.loads((root / "reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json")
