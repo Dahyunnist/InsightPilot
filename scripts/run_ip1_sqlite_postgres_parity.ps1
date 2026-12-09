@@ -52,10 +52,14 @@ try {
     if ($LASTEXITCODE -ne 0 -or $sourceSha -notmatch '^[0-9a-f]{40}$') {
         throw 'Cannot record source commit SHA.'
     }
-    & docker version --format '{{.Server.Version}}' *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'Docker engine is unavailable.' }
-    & docker image inspect 'postgres:16-alpine' --format '{{.Id}}' *> $null
-    if ($LASTEXITCODE -ne 0) { throw 'Local postgres:16-alpine image is missing; runner will not pull it.' }
+    $dockerVersion = & docker version --format '{{.Server.Version}}'
+    $dockerVersionExitCode = $LASTEXITCODE
+    if ($dockerVersionExitCode -ne 0 -or -not $dockerVersion) { throw 'Docker engine is unavailable.' }
+    $postgresImageId = & docker image inspect 'postgres:16-alpine' --format '{{.Id}}'
+    $postgresImageExitCode = $LASTEXITCODE
+    if ($postgresImageExitCode -ne 0 -or -not $postgresImageId) {
+        throw 'Local postgres:16-alpine image is missing; runner will not pull it.'
+    }
 
     $port = Get-FreeLoopbackPort
     $adminPassword = [guid]::NewGuid().ToString('N')
@@ -94,6 +98,10 @@ try {
         throw "Parity verifier failed (exit code: $verifyCode; report status: $verifierStatus)."
     }
     if ($verifierStatus -ne 'passed') { throw 'Parity verifier did not write a passed report.' }
+    $reportObject = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+    $reportObject | Add-Member -NotePropertyName runner_sha256 `
+        -NotePropertyValue (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $reportObject | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $reportPath -Encoding utf8
     Write-Output 'Synthetic SQLite/PostgreSQL metric parity and tenant RLS probes passed.'
 } catch {
     $scriptExitCode = 1

@@ -142,6 +142,62 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertEqual(cleanup["network_count"], 0)
         self.assertFalse(cleanup["volumes_removed"])
 
+    def test_20261209_r2_host_run_verifies_join_oracle_and_order_refund_rls(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09-r2.json")
+                            .read_text(encoding="utf-8"))
+        cleanup = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09-r2.cleanup.json")
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "passed")
+        self.assertTrue(report["synthetic_only"])
+        self.assertEqual(report["model_calls"], 0)
+        self.assertEqual(report["source_git_sha"], "144d5efde6a9587d395b9c32c41a2c17559802a8")
+        self.assertTrue(report["source_worktree_dirty"])
+        self.assertEqual(report["verifier_sha256"], hashlib.sha256(
+            (root / "scripts/verify_ip1_sqlite_postgres_parity.py").read_bytes()).hexdigest())
+        self.assertEqual(report["semantic_model_sha256"], hashlib.sha256(
+            (root / "config/semantic_model.yaml").read_bytes()).hexdigest())
+        for name, path in (("sql_compiler", "insightpilot/sql.py"),
+                           ("semantic_model_validator", "insightpilot/semantic_model.py"),
+                           ("sql_policy", "insightpilot/sql_policy.py")):
+            self.assertEqual(report["implementation_sha256"][name], hashlib.sha256(
+                (root / path).read_bytes()).hexdigest())
+        join = report["declarative_join_parity"]
+        self.assertEqual(join["metric_id"], "refund_amount_by_status")
+        for tenant in ("tenant-a", "tenant-b"):
+            self.assertTrue(join["tenants"][tenant]["strict_equal_to_independent_oracle"])
+        self.assertEqual(report["tenant_rls"]["status"], "passed")
+        for tenant in ("tenant-a", "tenant-b"):
+            probes = report["tenant_rls"]["probes"][tenant]
+            self.assertGreater(probes["own_orders"], 0)
+            self.assertGreater(probes["own_refunds"], 0)
+            self.assertEqual(probes["foreign_orders"], 0)
+            self.assertEqual(probes["foreign_refunds"], 0)
+        self.assertEqual(report["tenant_rls"]["probes"]["missing"]["visible_orders"], 0)
+        self.assertEqual(report["tenant_rls"]["probes"]["missing"]["visible_refunds"], 0)
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+
+    def test_20261209_r3_host_report_binds_runner_and_cleanup(self):
+        root = Path(__file__).resolve().parents[1]
+        report = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09-r3.json")
+                            .read_text(encoding="utf-8-sig"))
+        cleanup = json.loads((root / "reports/ip1-semantic-join-postgres-host-2026-12-09-r3.cleanup.json")
+                             .read_text(encoding="utf-8-sig"))
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["source_git_sha"], "144d5efde6a9587d395b9c32c41a2c17559802a8")
+        self.assertTrue(report["source_worktree_dirty"])
+        self.assertEqual(report["runner_sha256"], hashlib.sha256(
+            (root / "scripts/run_ip1_sqlite_postgres_parity.ps1").read_bytes()).hexdigest())
+        self.assertEqual(report["declarative_join_parity"]["metric_id"], "refund_amount_by_status")
+        self.assertTrue(report["tenant_rls"]["status"] == "passed")
+        self.assertEqual(cleanup["status"], "passed")
+        self.assertEqual(cleanup["container_count"], 0)
+        self.assertEqual(cleanup["network_count"], 0)
+        self.assertFalse(cleanup["volumes_removed"])
+
     def test_20261209_marketing_yaml_sql_parity_binds_run_time_sources_and_cleanup(self):
         root = Path(__file__).resolve().parents[1]
         report = json.loads((root / "reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json")
@@ -269,6 +325,11 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertNotIn("volumes:", compose)
         self.assertIn("--env-file $envFile", runner)
         self.assertIn("--wait-timeout 60 --pull never", runner)
+        self.assertIn("$dockerVersion = & docker version --format", runner)
+        self.assertIn("$dockerVersionExitCode = $LASTEXITCODE", runner)
+        self.assertIn("$postgresImageId = & docker image inspect", runner)
+        self.assertNotIn("docker version --format '{{.Server.Version}}' *> $null", runner)
+        self.assertIn("NotePropertyName runner_sha256", runner)
         self.assertIn("-TimeoutMs 60000", runner)
         self.assertIn("-TimeoutMs 30000", runner)
         self.assertIn("$process.WaitForExit()", runner)

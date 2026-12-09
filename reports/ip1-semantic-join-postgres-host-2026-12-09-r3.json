@@ -1,0 +1,321 @@
+{
+  "schema_version": 1,
+  "kind": "ip1_synthetic_sqlite_postgres_metric_parity",
+  "status": "passed",
+  "synthetic_only": true,
+  "model_calls": 0,
+  "source_git_sha": "144d5efde6a9587d395b9c32c41a2c17559802a8",
+  "source_worktree_dirty": true,
+  "semantic_model_sha256": "890235cd8f072c60367cef903f95fa25e441522bda1b01682607d6d2d43f5621",
+  "implementation_sha256": {
+    "sql_compiler": "6bb11e7f0469fb1b95c656aa0251d1a43dc9a69bab9e98428d65f1850f9a3f2a",
+    "semantic_model_validator": "500ad1ea609d451753f2736a16cbb40f2f4ad7b8d5803ec94cb83dcfaad300f9",
+    "sql_policy": "07435d21de3fc848c86ecd1257445c5ebc2a4c612861a0265600f81f85a46f83"
+  },
+  "verifier_sha256": "1fd6d82f9a66145d3c2c42bd4dc041e11d7699c5800b136579826380acb2cb29",
+  "metric": {
+    "id": "inventory_turnover",
+    "version": "1.0.0",
+    "timezone": "Asia/Shanghai",
+    "period_start": "2026-11-01",
+    "period_end_exclusive": "2026-11-03"
+  },
+  "parity": {
+    "tenant-a": {
+      "strict_equal": true,
+      "sqlite_rows": [
+        {
+          "group_value": "alpha",
+          "numerator_cents": 10000,
+          "denominator_cents": 20000.0,
+          "value": 0.5
+        },
+        {
+          "group_value": "nulls",
+          "numerator_cents": 0,
+          "denominator_cents": null,
+          "value": null
+        },
+        {
+          "group_value": "zero",
+          "numerator_cents": 100,
+          "denominator_cents": 0.0,
+          "value": null
+        }
+      ],
+      "postgres_rows": [
+        {
+          "group_value": "alpha",
+          "numerator_cents": 10000.0,
+          "denominator_cents": 20000.0,
+          "value": 0.5
+        },
+        {
+          "group_value": "nulls",
+          "numerator_cents": 0.0,
+          "denominator_cents": null,
+          "value": null
+        },
+        {
+          "group_value": "zero",
+          "numerator_cents": 100.0,
+          "denominator_cents": 0.0,
+          "value": null
+        }
+      ]
+    },
+    "tenant-b": {
+      "strict_equal": true,
+      "sqlite_rows": [
+        {
+          "group_value": "alpha",
+          "numerator_cents": 60000,
+          "denominator_cents": 30000.0,
+          "value": 2.0
+        },
+        {
+          "group_value": "beta",
+          "numerator_cents": 1000,
+          "denominator_cents": 5000.0,
+          "value": 0.2
+        },
+        {
+          "group_value": "nulls",
+          "numerator_cents": 0,
+          "denominator_cents": null,
+          "value": null
+        },
+        {
+          "group_value": "zero",
+          "numerator_cents": 100,
+          "denominator_cents": 0.0,
+          "value": null
+        }
+      ],
+      "postgres_rows": [
+        {
+          "group_value": "alpha",
+          "numerator_cents": 60000.0,
+          "denominator_cents": 30000.0,
+          "value": 2.0
+        },
+        {
+          "group_value": "beta",
+          "numerator_cents": 1000.0,
+          "denominator_cents": 5000.0,
+          "value": 0.2
+        },
+        {
+          "group_value": "nulls",
+          "numerator_cents": 0.0,
+          "denominator_cents": null,
+          "value": null
+        },
+        {
+          "group_value": "zero",
+          "numerator_cents": 100.0,
+          "denominator_cents": 0.0,
+          "value": null
+        }
+      ]
+    }
+  },
+  "marketing_net_roi_parity": {
+    "metric_id": "marketing_net_roi",
+    "independent_oracle": "calculate_marketing_net_roi",
+    "tenants": {
+      "tenant-a": {
+        "sqlite_postgres_strict_equal": true,
+        "sqlite_matches_independent_oracle": true,
+        "sqlite_rows": [
+          {
+            "group_value": "合成活动乙",
+            "net_revenue_cents": 6625.0,
+            "spend_cents": 0,
+            "value": null
+          },
+          {
+            "group_value": "合成活动甲",
+            "net_revenue_cents": 1875.0,
+            "spend_cents": 1200,
+            "value": 0.5625
+          }
+        ],
+        "postgres_rows": [
+          {
+            "group_value": "合成活动乙",
+            "net_revenue_cents": 6625.0,
+            "spend_cents": 0.0,
+            "value": null
+          },
+          {
+            "group_value": "合成活动甲",
+            "net_revenue_cents": 1875.0,
+            "spend_cents": 1200.0,
+            "value": 0.5625
+          }
+        ],
+        "oracle_rows": [
+          {
+            "group_value": "合成活动乙",
+            "net_revenue_cents": 6625.0,
+            "spend_cents": 0,
+            "value": null
+          },
+          {
+            "group_value": "合成活动甲",
+            "net_revenue_cents": 1875.0,
+            "spend_cents": 1200,
+            "value": 0.5625
+          }
+        ]
+      },
+      "tenant-b": {
+        "sqlite_postgres_strict_equal": true,
+        "sqlite_matches_independent_oracle": true,
+        "sqlite_rows": [
+          {
+            "group_value": "合成活动丙",
+            "net_revenue_cents": 0.0,
+            "spend_cents": 700,
+            "value": -1.0
+          }
+        ],
+        "postgres_rows": [
+          {
+            "group_value": "合成活动丙",
+            "net_revenue_cents": 0.0,
+            "spend_cents": 700.0,
+            "value": -1.0
+          }
+        ],
+        "oracle_rows": [
+          {
+            "group_value": "合成活动丙",
+            "net_revenue_cents": 0.0,
+            "spend_cents": 700,
+            "value": -1.0
+          }
+        ]
+      }
+    }
+  },
+  "declarative_join_parity": {
+    "metric_id": "refund_amount_by_status",
+    "sql_contains_approved_join": true,
+    "tenants": {
+      "tenant-a": {
+        "strict_equal_to_independent_oracle": true,
+        "sqlite_rows": [
+          {
+            "group_value": "approved",
+            "amount_cents": 3000
+          },
+          {
+            "group_value": "rejected",
+            "amount_cents": 1000
+          }
+        ],
+        "postgres_rows": [
+          {
+            "group_value": "approved",
+            "amount_cents": 3000
+          },
+          {
+            "group_value": "rejected",
+            "amount_cents": 1000
+          }
+        ],
+        "oracle_rows": [
+          {
+            "group_value": "approved",
+            "amount_cents": 3000
+          },
+          {
+            "group_value": "rejected",
+            "amount_cents": 1000
+          }
+        ]
+      },
+      "tenant-b": {
+        "strict_equal_to_independent_oracle": true,
+        "sqlite_rows": [
+          {
+            "group_value": "approved",
+            "amount_cents": 9000
+          }
+        ],
+        "postgres_rows": [
+          {
+            "group_value": "approved",
+            "amount_cents": 9000
+          }
+        ],
+        "oracle_rows": [
+          {
+            "group_value": "approved",
+            "amount_cents": 9000
+          }
+        ]
+      }
+    }
+  },
+  "tenant_rls": {
+    "status": "passed",
+    "probes": {
+      "tenant-a": {
+        "own_snapshots": 4,
+        "own_cogs": 4,
+        "own_orders": 3,
+        "own_refunds": 3,
+        "foreign_snapshots": 0,
+        "foreign_cogs": 0,
+        "foreign_orders": 0,
+        "foreign_refunds": 0,
+        "own_campaigns": 2,
+        "own_spend": 5,
+        "foreign_campaigns": 0,
+        "foreign_spend": 0
+      },
+      "tenant-b": {
+        "own_snapshots": 6,
+        "own_cogs": 5,
+        "own_orders": 1,
+        "own_refunds": 1,
+        "foreign_snapshots": 0,
+        "foreign_cogs": 0,
+        "foreign_orders": 0,
+        "foreign_refunds": 0,
+        "own_campaigns": 2,
+        "own_spend": 1,
+        "foreign_campaigns": 0,
+        "foreign_spend": 0
+      },
+      "missing": {
+        "visible_snapshots": 0,
+        "visible_cogs": 0,
+        "visible_orders": 0,
+        "visible_refunds": 0,
+        "visible_campaigns": 0,
+        "visible_spend": 0
+      }
+    }
+  },
+  "roles": {
+    "status": "passed",
+    "attributes": {
+      "insightpilot_reader": {
+        "superuser": false,
+        "bypass_rls": false,
+        "can_login": false
+      },
+      "ip1_parity_app_20c3fbae8006": {
+        "superuser": false,
+        "bypass_rls": false,
+        "can_login": true
+      }
+    }
+  },
+  "sample_boundary": "two tiny synthetic tenant fixtures; no performance or production claim",
+  "runner_sha256": "5715dfdbde2567905b26cac091810529e215a05a959d8ec319f298783b6495cd"
+}
