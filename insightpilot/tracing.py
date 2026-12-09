@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 from datetime import datetime, timezone
 import json
+import math
 import os
 import sys
 import uuid
@@ -54,6 +55,10 @@ def write_jsonl_trace(event: str, *, run_id: str, stage: str | None = None,
         normalized_run_id = None
 
     trace_id, span_id = _trace_ids(normalized_run_id)
+    valid_latency = (
+        type(latency_ms) is int and latency_ms >= 0
+        or type(latency_ms) is float and math.isfinite(latency_ms) and latency_ms >= 0
+    )
     record = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "event": event,
@@ -73,8 +78,8 @@ def write_jsonl_trace(event: str, *, run_id: str, stage: str | None = None,
             "compiled_sql_hash": compiled_sql_hash if isinstance(compiled_sql_hash, str) and
                 len(compiled_sql_hash) == 64 and all(char in "0123456789abcdef" for char in compiled_sql_hash) else None,
             "cache_hit": cache_hit if isinstance(cache_hit, bool) else None,
-            "row_count": row_count if isinstance(row_count, int) and row_count >= 0 else None,
-            "latency_ms": latency_ms if isinstance(latency_ms, (int, float)) and latency_ms >= 0 else None,
+            "row_count": row_count if type(row_count) is int and row_count >= 0 else None,
+            "latency_ms": latency_ms if valid_latency else None,
         })
     try:
         target = Path(path)

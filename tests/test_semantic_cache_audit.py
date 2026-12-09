@@ -179,6 +179,20 @@ class SemanticCacheAuditTests(unittest.TestCase):
         self.assertNotIn("sql", record)
         self.assertNotIn("result", record)
 
+    def test_audit_jsonl_rejects_non_finite_latency_and_boolean_row_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "audit.jsonl"
+            with patch.dict("os.environ", {"INSIGHTPILOT_TRACE_JSONL": str(target)}):
+                self.assertTrue(write_jsonl_trace(
+                    "analysis.audit", run_id="00000000-0000-0000-0000-000000000001",
+                    row_count=True, latency_ms=float("inf"),
+                ))
+            serialized = target.read_text(encoding="utf-8")
+            record = json.loads(serialized)
+        self.assertIsNone(record["row_count"])
+        self.assertIsNone(record["latency_ms"])
+        self.assertNotIn("Infinity", serialized)
+
 
 if __name__ == "__main__":
     unittest.main()
