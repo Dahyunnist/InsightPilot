@@ -343,14 +343,19 @@ def run(bundle: Path = BUNDLE, database: Path = DEFAULT_DATABASE, output: Path |
                 arm, pg_results = _run_arm(cases, gold, database, query_engine=engine)
                 postgres_arms[tenant] = arm
                 parity_failures = []
+                mismatch_categories = {}
                 for case in cases:
                     case_id = case["case_id"]
                     if not _result_equal(sqlite_results[case_id], pg_results[case_id]):
                         parity_failures.append(case_id)
+                        category = _result_mismatch_category(sqlite_results[case_id], pg_results[case_id])
+                        mismatch_categories[category] = mismatch_categories.get(category, 0) + 1
                 sqlite_parity[tenant] = {"passed": len(cases) - len(parity_failures),
-                                         "total": len(cases), "failures": parity_failures}
+                                         "total": len(cases), "failures": parity_failures,
+                                         "mismatch_categories": mismatch_categories}
                 result_parity[tenant] = {"passed": len(cases) - len(parity_failures),
-                                         "total": len(cases), "failures": parity_failures}
+                                         "total": len(cases), "failures": parity_failures,
+                                         "mismatch_categories": mismatch_categories}
             finally:
                 engine.close()
 
@@ -477,6 +482,25 @@ def _result_equal(left: dict, right: dict) -> bool:
             left.get("data_fingerprint") != right.get("data_fingerprint")):
         return False
     return _rows_equal(left.get("rows", []), right.get("rows", []))
+
+
+def _result_mismatch_category(left: dict, right: dict) -> str:
+    if left.get("status") != right.get("status"):
+        detail = right.get("failure_detail") or {}
+        return ":".join(("status", str(left.get("status")), str(right.get("status")),
+                          str(right.get("stage") or "none"), str(detail.get("category") or "none")))
+    for key in ("stage", "reason"):
+        if left.get(key) != right.get(key):
+            return key
+    if left.get("status") != "answered":
+        return "none"
+    if left.get("metric", {}).get("id") != right.get("metric", {}).get("id"):
+        return "metric_id"
+    if left.get("plan") != right.get("plan"):
+        return "plan"
+    if any(left.get(key) != right.get(key) for key in ("data_version", "data_fingerprint")):
+        return "data_identity"
+    return "rows"
 
 
 def main() -> None:

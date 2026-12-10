@@ -36,7 +36,7 @@ class FakePostgresSchemaCatalog:
 
     def execute(self, statement, params=None):
         self.statements.append((statement, params))
-        if "information_schema.columns" in statement:
+        if "pg_catalog.pg_attribute" in statement:
             return FakePostgresCursor(self.catalog_rows)
         if "FROM data_meta WHERE key = %s" in statement:
             return FakePostgresCursor([(self.data_version,)])
@@ -777,7 +777,7 @@ class SemanticModelConfigTests(unittest.TestCase):
         connection = FakePostgresSchemaCatalog(data_version="insightpilot-enterprise-v1")
         validate_postgres_schema(connection)
         self.assertEqual(len(connection.statements), 2)
-        self.assertIn("information_schema.columns", connection.statements[0][0])
+        self.assertIn("pg_catalog.pg_attribute", connection.statements[0][0])
         self.assertEqual(connection.statements[1][1], ("data_version",))
 
     def test_postgres_schema_validator_rejects_missing_active_lineage_field(self):

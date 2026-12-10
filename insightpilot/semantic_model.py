@@ -417,8 +417,12 @@ def validate_postgres_schema(connection) -> None:
     """Check visible PostgreSQL columns without reading table rows."""
     model = load_semantic_model()
     cursor = connection.execute(
-        "SELECT table_name, column_name FROM information_schema.columns "
-        "WHERE table_schema = ANY(current_schemas(false))"
+        "SELECT relation.relname, attribute.attname "
+        "FROM pg_catalog.pg_attribute AS attribute "
+        "JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid "
+        "JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace "
+        "WHERE namespace.nspname = ANY(current_schemas(false)) "
+        "AND relation.relkind IN ('r', 'p') AND attribute.attnum > 0 AND NOT attribute.attisdropped"
     )
     actual: dict[str, set[str]] = {}
     for table, column in cursor.fetchall():

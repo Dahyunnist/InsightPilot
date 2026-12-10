@@ -76,6 +76,7 @@ def _database_parity(raw: dict, postgres_requested: bool) -> dict:
             "passed": result.get("passed", 0),
             "total": result.get("total", 0),
             "failures": result.get("failures", []),
+            "mismatch_categories": result.get("mismatch_categories", {}),
         }
         for tenant, result in parity.items()
     }

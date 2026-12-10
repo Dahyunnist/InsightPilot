@@ -24,7 +24,7 @@ class S4V3SyntheticDatasetQualityTests(unittest.TestCase):
                 self.assertIn(contract, readme)
         self.assertIn("tests/test_query_engine_contract.py", readme)
 
-    def test_fixed_50k_seed_reproduces_fingerprint_hash_and_quality(self):
+    def test_fixed_50k_seed_reproduces_fingerprint_and_quality(self):
         frozen = json.loads((ROOT / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory(prefix="s4-v3-seed-check-") as directory:
             database = create_enterprise_database(Path(directory) / "enterprise.sqlite",
@@ -32,7 +32,15 @@ class S4V3SyntheticDatasetQualityTests(unittest.TestCase):
             report = quality_report(database)
             self.assertEqual(report["row_counts"]["orders"], 50_000)
             self.assertEqual(report["data_fingerprint"], frozen["database_fingerprint"])
-            self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), frozen["database_sha256"])
+            frozen_database = ROOT / frozen["database_path"]
+            frozen_header = frozen_database.read_bytes()[:100]
+            self.assertEqual(frozen_header[:16], b"SQLite format 3\x00")
+            frozen_sqlite_version = int.from_bytes(frozen_header[96:100], "big")
+            runtime_sqlite_version = (sqlite3.sqlite_version_info[0] * 1_000_000
+                                      + sqlite3.sqlite_version_info[1] * 1_000
+                                      + sqlite3.sqlite_version_info[2])
+            if runtime_sqlite_version == frozen_sqlite_version:
+                self.assertEqual(hashlib.sha256(database.read_bytes()).hexdigest(), frozen["database_sha256"])
             self.assertGreater(report["row_counts"]["refunds"], 0)
             self.assertEqual(report["quality"]["orphan_refunds"], 0)
             self.assertEqual(report["quality"]["approved_over_refund_orders"], 0)

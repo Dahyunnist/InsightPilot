@@ -1,7 +1,8 @@
 param(
     [switch]$Execute,
     [switch]$ConfirmDedicatedDatabase,
-    [string]$ReportPath
+    [string]$ReportPath,
+    [string]$PythonPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,7 +10,9 @@ $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $RunId = [guid]::NewGuid().ToString('N')
 $ComposeProject = 'insightpilot-v13-' + $RunId.Substring(0, 12)
 $ComposeSource = Join-Path $ProjectRoot 'docker-compose.ip4.yml'
-$Python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+$Python = if ($PythonPath) { [IO.Path]::GetFullPath($PythonPath) } else {
+    Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+}
 $Database = Join-Path $ProjectRoot 'data\insightpilot-ip4-v13.sqlite'
 $BundleManifestPath = Join-Path $ProjectRoot 'benchmarks\ip4-offline-prep-v1\manifest.json'
 $V13ManifestPath = Join-Path $ProjectRoot 'evals\ip4-v13-manifest.json'
@@ -18,13 +21,15 @@ $V13GoldPath = Join-Path $ProjectRoot 'evals\ip4-v13-gold.jsonl'
 $ReportPath = if ($ReportPath) { [IO.Path]::GetFullPath($ReportPath) } else {
     Join-Path $ProjectRoot ('reports\ip4-v13-postgres-parity-' + $RunId + '.json')
 }
-$TempRoot = Join-Path $env:TEMP ('insightpilot-ip4-v13-parity-' + $RunId)
+$TempRoot = Join-Path $ProjectRoot ('.tmp\ip4-v13-parity-' + $RunId)
 $TempCompose = Join-Path $TempRoot 'compose.yml'
 $Stage = 'confirmation'
 $Status = 'dry_run'
 $CleanupStatus = 'not_started'
 $ComposeOwned = $false
 $ReportGenerated = $false
+$FailureType = $null
+$FailureLine = $null
 $EnvironmentNames = @('INSIGHTPILOT_IP4_ADMIN_PASSWORD', 'INSIGHTPILOT_IP4_ADMIN_DSN',
     'INSIGHTPILOT_IP4_APP_DSN', 'INSIGHTPILOT_IP4_APP_ROLE', 'INSIGHTPILOT_IP4_APP_PASSWORD')
 $PreviousEnvironment = @{}
@@ -35,6 +40,19 @@ foreach ($name in $EnvironmentNames) {
 function Quote-Argument {
     param([string]$Value)
     return '"' + $Value.Replace('"', '\"') + '"'
+}
+
+function Get-NormalizedJsonlSha256 {
+    param([string]$Path)
+    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $normalized = $text.Replace("`r`n", "`n").Replace("`r", "`n")
+    $bytes = [Text.Encoding]::UTF8.GetBytes($normalized)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 function Invoke-BoundedProcess {
@@ -57,7 +75,22 @@ function Invoke-BoundedProcess {
     $stdout = if ($CaptureStdout -and (Test-Path -LiteralPath $stdoutPath)) {
         [IO.File]::ReadAllText($stdoutPath).Trim()
     } else { '' }
-    Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
+    $stderr = if (Test-Path -LiteralPath $stderrPath) {
+        [IO.File]::ReadAllText($stderrPath)
+    } else { '' }
+    $redactValues = @()
+    foreach ($name in $EnvironmentNames) {
+        $current = [Environment]::GetEnvironmentVariable($name, 'Process')
+        $previous = $PreviousEnvironment[$name]
+        if ($current) { $redactValues += $current }
+        if ($previous) { $redactValues += $previous }
+    }
+    foreach ($secret in ($redactValues | Sort-Object -Unique)) {
+        $stdout = $stdout.Replace($secret, '[REDACTED]')
+        $stderr = $stderr.Replace($secret, '[REDACTED]')
+    }
+    [IO.File]::WriteAllText($stdoutPath, $stdout, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText($stderrPath, $stderr, [Text.UTF8Encoding]::new($false))
     return [pscustomobject]@{ finished = $finished; exit_code = if ($finished) { $process.ExitCode } else { $null }; stdout = $stdout }
 }
 
@@ -68,10 +101,13 @@ function Get-SafeSummary {
         stage = $RunStage
         model_calls = 0
         cleanup = $CleanupStatus
+        diagnostic_directory = $TempRoot
     }
+    if ($FailureType) { $summary.failure_type = $FailureType }
+    if ($FailureLine) { $summary.failure_line = $FailureLine }
     if ($ReportGenerated -and (Test-Path -LiteralPath $ReportPath)) {
         try {
-            $report = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
+            $report = Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $summary.case_count = $report.case_count
             $summary.postgres_parity_status = $report.database_parity.status
             $summary.tenants = [ordered]@{}
@@ -80,6 +116,7 @@ function Get-SafeSummary {
                     passed = $tenant.Value.passed
                     total = $tenant.Value.total
                     failures = @($tenant.Value.failures)
+                    mismatch_categories = $tenant.Value.mismatch_categories
                 }
             }
         } catch { }
@@ -98,19 +135,20 @@ if (-not $ConfirmDedicatedDatabase) {
 
 $Status = 'blocked'
 try {
-    $null = New-Item -ItemType Directory -Path $TempRoot -Force
+    if (Test-Path -LiteralPath $TempRoot) { throw 'diagnostic_directory_already_exists' }
+    $null = New-Item -ItemType Directory -Path $TempRoot
     if (Test-Path -LiteralPath $ReportPath) { throw 'report_path_already_exists' }
     $Stage = 'frozen_artifacts'
     foreach ($path in @($ComposeSource, $Python, $Database, $BundleManifestPath,
                         $V13ManifestPath, $V13BlindPath, $V13GoldPath)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'required_artifact_missing' }
     }
-    $bundle = Get-Content -LiteralPath $BundleManifestPath -Raw | ConvertFrom-Json
-    $source = Get-Content -LiteralPath $V13ManifestPath -Raw | ConvertFrom-Json
+    $bundle = Get-Content -LiteralPath $BundleManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $source = Get-Content -LiteralPath $V13ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $hashes = @{
         manifest_sha256 = (Get-FileHash -LiteralPath $V13ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        blind_sha256 = (Get-FileHash -LiteralPath $V13BlindPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        gold_sha256 = (Get-FileHash -LiteralPath $V13GoldPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        blind_sha256 = Get-NormalizedJsonlSha256 $V13BlindPath
+        gold_sha256 = Get-NormalizedJsonlSha256 $V13GoldPath
     }
     if ($bundle.source_v13.manifest_sha256 -ne $hashes.manifest_sha256 -or
         $bundle.source_v13.blind_sha256 -ne $hashes.blind_sha256 -or
@@ -154,6 +192,13 @@ try {
         $composeText -notmatch '(?m)^\s*tmpfs\s*:') { throw 'isolated_compose_safety_check_failed' }
     $null = New-Item -ItemType Directory -Path (Split-Path -Parent $ReportPath) -Force
 
+    $adminPassword = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    $appPassword = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+    $appRole = 'insightpilot_v13_runner'
+    [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_ADMIN_PASSWORD', $adminPassword, 'Process')
+    [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_APP_ROLE', $appRole, 'Process')
+    [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_APP_PASSWORD', $appPassword, 'Process')
+
     $composeArgs = @('compose', '--project-name', $ComposeProject, '-f', $TempCompose)
     $config = Invoke-BoundedProcess $docker.Source ($composeArgs + @('config', '--quiet')) 15000 'compose-config'
     if (-not $config.finished -or $config.exit_code -ne 0) { throw 'compose_config_failed' }
@@ -161,12 +206,6 @@ try {
     if (-not $existing.finished -or $existing.exit_code -ne 0 -or $existing.stdout) { throw 'random_compose_project_not_empty' }
 
     $Stage = 'temporary_database'
-    $adminPassword = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-    $appPassword = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
-    $appRole = 'insightpilot_v13_runner'
-    [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_ADMIN_PASSWORD', $adminPassword, 'Process')
-    [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_APP_ROLE', $appRole, 'Process')
-    [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_APP_PASSWORD', $appPassword, 'Process')
     $ComposeOwned = $true
     $up = Invoke-BoundedProcess $docker.Source ($composeArgs + @('up', '-d', '--wait', '--wait-timeout', '60', '--pull', 'never', 'postgres')) 90000 'compose-up'
     if (-not $up.finished -or $up.exit_code -ne 0) { throw 'temporary_postgres_start_failed' }
@@ -182,7 +221,8 @@ try {
     [Environment]::SetEnvironmentVariable('INSIGHTPILOT_IP4_APP_DSN', $appDsn, 'Process')
 
     $Stage = 'load_synthetic_fixture'
-    $loader = Invoke-BoundedProcess $Python @('scripts/prepare_ip4_postgres.py', '--database', $Database) 180000 'fixture-load'
+    $loader = Invoke-BoundedProcess $Python @('scripts/prepare_ip4_postgres.py', '--database', $Database,
+        '--bootstrap', 'docs/postgresql-ip4-v13-bootstrap.sql') 180000 'fixture-load'
     if (-not $loader.finished -or $loader.exit_code -ne 0) { throw 'synthetic_fixture_load_failed' }
 
     $Stage = 'sqlite_postgresql_parity'
@@ -192,11 +232,13 @@ try {
         throw 'offline_parity_audit_failed'
     }
     $ReportGenerated = $true
-    $report = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
+    $report = Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($report.model_calls -ne 0 -or $report.model_requests_sent -ne 0 -or
         $report.database_parity.status -ne 'passed') { throw 'sqlite_postgresql_parity_failed' }
     $Status = 'passed'
 } catch {
+    $FailureType = $_.Exception.GetType().Name
+    $FailureLine = $_.InvocationInfo.ScriptLineNumber
     $Status = if ($_.Exception.Message -match '^(docker_|postgres_image|project_dependencies|frozen_|isolated_compose|compose_|report_path_)') {
         'blocked'
     } else { 'failed' }
@@ -215,12 +257,6 @@ try {
     }
     foreach ($name in $EnvironmentNames) {
         [Environment]::SetEnvironmentVariable($name, $PreviousEnvironment[$name], 'Process')
-    }
-    if ($CleanupStatus -eq 'passed_project_only' -and (Test-Path -LiteralPath $TempCompose)) {
-        Remove-Item -LiteralPath $TempCompose -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $TempRoot -Force -ErrorAction SilentlyContinue
-    } elseif ($CleanupStatus -eq 'not_required' -and (Test-Path -LiteralPath $TempRoot)) {
-        Remove-Item -LiteralPath $TempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
