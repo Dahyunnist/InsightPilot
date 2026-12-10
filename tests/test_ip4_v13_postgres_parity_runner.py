@@ -16,11 +16,18 @@ class IP4V13PostgresParityRunnerTests(unittest.TestCase):
     def test_requires_explicit_confirmation_and_pins_frozen_inputs(self):
         self.assertIn("[switch]$Execute", self.script)
         self.assertIn("[switch]$ConfirmDedicatedDatabase", self.script)
+        self.assertIn("[string]$PythonPath", self.script)
+        self.assertIn("[IO.Path]::GetFullPath($PythonPath)", self.script)
         self.assertIn("if (-not $Execute)", self.script)
         self.assertIn("if (-not $ConfirmDedicatedDatabase)", self.script)
         self.assertIn("bundle.source_v13.manifest_sha256", self.script)
         self.assertIn("bundle.source_v13.blind_sha256", self.script)
         self.assertIn("bundle.source_v13.gold_sha256", self.script)
+        self.assertIn("function Get-NormalizedJsonlSha256", self.script)
+        self.assertIn("blind_sha256 = Get-NormalizedJsonlSha256 $V13BlindPath", self.script)
+        self.assertIn("gold_sha256 = Get-NormalizedJsonlSha256 $V13GoldPath", self.script)
+        self.assertIn("Get-Content -LiteralPath $BundleManifestPath -Raw -Encoding UTF8", self.script)
+        self.assertIn("Get-Content -LiteralPath $V13ManifestPath -Raw -Encoding UTF8", self.script)
         self.assertIn("scripts/verify_ip4_database.py", self.script)
         self.assertIn("$databaseEvidence.status -ne 'passed'", self.script)
         self.assertIn("$source.case_count -ne 22", self.script)
@@ -47,6 +54,8 @@ class IP4V13PostgresParityRunnerTests(unittest.TestCase):
 
     def test_report_path_uses_only_ids_categories_and_status(self):
         self.assertIn("$summary.postgres_parity_status = $report.database_parity.status", self.script)
+        self.assertIn("$summary.failure_type = $FailureType", self.script)
+        self.assertIn("$summary.failure_line = $FailureLine", self.script)
         self.assertIn("$summary.tenants[$tenant.Name]", self.script)
         self.assertIn("failures = @($tenant.Value.failures)", self.script)
         self.assertNotIn("$summary.frozen_hashes", self.script)

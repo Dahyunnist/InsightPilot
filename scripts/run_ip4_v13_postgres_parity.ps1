@@ -1,7 +1,8 @@
 param(
     [switch]$Execute,
     [switch]$ConfirmDedicatedDatabase,
-    [string]$ReportPath
+    [string]$ReportPath,
+    [string]$PythonPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,7 +10,9 @@ $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $RunId = [guid]::NewGuid().ToString('N')
 $ComposeProject = 'insightpilot-v13-' + $RunId.Substring(0, 12)
 $ComposeSource = Join-Path $ProjectRoot 'docker-compose.ip4.yml'
-$Python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+$Python = if ($PythonPath) { [IO.Path]::GetFullPath($PythonPath) } else {
+    Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+}
 $Database = Join-Path $ProjectRoot 'data\insightpilot-ip4-v13.sqlite'
 $BundleManifestPath = Join-Path $ProjectRoot 'benchmarks\ip4-offline-prep-v1\manifest.json'
 $V13ManifestPath = Join-Path $ProjectRoot 'evals\ip4-v13-manifest.json'
@@ -25,6 +28,8 @@ $Status = 'dry_run'
 $CleanupStatus = 'not_started'
 $ComposeOwned = $false
 $ReportGenerated = $false
+$FailureType = $null
+$FailureLine = $null
 $EnvironmentNames = @('INSIGHTPILOT_IP4_ADMIN_PASSWORD', 'INSIGHTPILOT_IP4_ADMIN_DSN',
     'INSIGHTPILOT_IP4_APP_DSN', 'INSIGHTPILOT_IP4_APP_ROLE', 'INSIGHTPILOT_IP4_APP_PASSWORD')
 $PreviousEnvironment = @{}
@@ -35,6 +40,19 @@ foreach ($name in $EnvironmentNames) {
 function Quote-Argument {
     param([string]$Value)
     return '"' + $Value.Replace('"', '\"') + '"'
+}
+
+function Get-NormalizedJsonlSha256 {
+    param([string]$Path)
+    $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+    $normalized = $text.Replace("`r`n", "`n").Replace("`r", "`n")
+    $bytes = [Text.Encoding]::UTF8.GetBytes($normalized)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 function Invoke-BoundedProcess {
@@ -69,9 +87,11 @@ function Get-SafeSummary {
         model_calls = 0
         cleanup = $CleanupStatus
     }
+    if ($FailureType) { $summary.failure_type = $FailureType }
+    if ($FailureLine) { $summary.failure_line = $FailureLine }
     if ($ReportGenerated -and (Test-Path -LiteralPath $ReportPath)) {
         try {
-            $report = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
+            $report = Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
             $summary.case_count = $report.case_count
             $summary.postgres_parity_status = $report.database_parity.status
             $summary.tenants = [ordered]@{}
@@ -105,12 +125,12 @@ try {
                         $V13ManifestPath, $V13BlindPath, $V13GoldPath)) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'required_artifact_missing' }
     }
-    $bundle = Get-Content -LiteralPath $BundleManifestPath -Raw | ConvertFrom-Json
-    $source = Get-Content -LiteralPath $V13ManifestPath -Raw | ConvertFrom-Json
+    $bundle = Get-Content -LiteralPath $BundleManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $source = Get-Content -LiteralPath $V13ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $hashes = @{
         manifest_sha256 = (Get-FileHash -LiteralPath $V13ManifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        blind_sha256 = (Get-FileHash -LiteralPath $V13BlindPath -Algorithm SHA256).Hash.ToLowerInvariant()
-        gold_sha256 = (Get-FileHash -LiteralPath $V13GoldPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        blind_sha256 = Get-NormalizedJsonlSha256 $V13BlindPath
+        gold_sha256 = Get-NormalizedJsonlSha256 $V13GoldPath
     }
     if ($bundle.source_v13.manifest_sha256 -ne $hashes.manifest_sha256 -or
         $bundle.source_v13.blind_sha256 -ne $hashes.blind_sha256 -or
@@ -192,11 +212,13 @@ try {
         throw 'offline_parity_audit_failed'
     }
     $ReportGenerated = $true
-    $report = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
+    $report = Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($report.model_calls -ne 0 -or $report.model_requests_sent -ne 0 -or
         $report.database_parity.status -ne 'passed') { throw 'sqlite_postgresql_parity_failed' }
     $Status = 'passed'
 } catch {
+    $FailureType = $_.Exception.GetType().Name
+    $FailureLine = $_.InvocationInfo.ScriptLineNumber
     $Status = if ($_.Exception.Message -match '^(docker_|postgres_image|project_dependencies|frozen_|isolated_compose|compose_|report_path_)') {
         'blocked'
     } else { 'failed' }
