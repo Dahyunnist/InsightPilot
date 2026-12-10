@@ -32,7 +32,7 @@ class FakeConnection:
             return self
         if self.error and ("FROM orders" in sql or 'FROM "orders"' in sql):
             raise self.error
-        if "information_schema.columns" in sql:
+        if "pg_catalog.pg_attribute" in sql:
             return self
         if sql.startswith("SELECT ") and ("FROM orders" in sql or 'FROM "orders"' in sql):
             return self
@@ -45,7 +45,7 @@ class FakeConnection:
         return (self.data_version,)
 
     def fetchall(self):
-        if self.calls and "information_schema.columns" in self.calls[-1][0]:
+        if self.calls and "pg_catalog.pg_attribute" in self.calls[-1][0]:
             return self.schema_rows
         return []
 
@@ -73,7 +73,7 @@ class MetadataConnection(FakeConnection):
         return self
 
     def fetchall(self):
-        if self.calls and "information_schema.columns" in self.calls[-1][0]:
+        if self.calls and "pg_catalog.pg_attribute" in self.calls[-1][0]:
             return self.schema_rows
         return self.metadata
 
@@ -106,7 +106,7 @@ class QueryEngineTests(unittest.TestCase):
         statements = [sql for sql, _params in connection.calls]
         self.assertEqual(2, statements.count("SET TRANSACTION READ ONLY"))
         self.assertEqual(2, statements.count("SET LOCAL ROLE insightpilot_reader"))
-        self.assertEqual(1, sum("information_schema.columns" in sql for sql in statements))
+        self.assertEqual(1, sum("pg_catalog.pg_attribute" in sql for sql in statements))
 
     def test_refund_queries_use_postgres_compatible_join_syntax(self):
         plans = (

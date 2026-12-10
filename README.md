@@ -124,6 +124,10 @@ IP-4 S4 v3 真实模型评测已完成：冻结 30 题运行 5 轮，每轮 30 �
 
 假设另开 8 题补充评测，现有单题最多 2 次请求、每次最多 4,000 输入 token（按 4,000 bytes 保守折算）和 960 输出 token，最多 16 次；按 DeepSeek Flash 峰价 `$0.30/$1.20` 每百万输入/输出 token，预留上界 `$0.037632`，按 `$1=¥7.5` 保守折算为 `¥0.28224`。价格见[官方定价](https://api-docs.deepseek.com/quick_start/pricing/)；折算假设高于 CFETS 2026-12-02 中间价 6.7079（[来源](https://www.chinamoney.org.cn/english/bmkcpr/index.html?tab=2)）。单题 30 秒上限给出 8 题 240 秒的模型等待界，另有 15 秒余额查询上限；它不构成端到端 10 分钟硬保证。现有 runner 只执行冻结的 30 题×5 轮，未提供 8 题子集模式；预检也没有当前供应商余额，项目账本时间戳未知。因此本轮未发送推理请求，补跑条件未满足；该检索消融证据仍限于上述 22 题。
 
+### IP-4 v13 PostgreSQL parity（2026-12-10）
+
+修复冻结 v13 parity runner 的两处阻断：使用不含库存表的专用 RLS bootstrap；将 PostgreSQL schema 检查改为读取系统目录元数据，避免受限 reader 因列级授权而误报缺字段。宿主复测 22/22 题在两个合成租户均与 SQLite 一致；容器和网络按随机 Compose 项目清理，零模型调用。测试报告：[IP-4 v13 PostgreSQL parity](reports/ip4-v13-postgres-parity-2026-12-10-r7.json)。该结果只证明冻结合成数据的 SQLite/PostgreSQL 确定性 parity，不证明真实模型质量或生产性能。
+
 ### YAML 营销指标 PostgreSQL parity（2026-12-09）
 
 `marketing_net_roi` 审阅 SQL 在两个独立合成租户上与 SQLite 结果逐行一致，并匹配独立 Python oracle；RLS 探针确认无跨租户活动或费用行，缺租户上下文时无行可见。专用 PostgreSQL 容器和网络已清理，临时卷未删除。复现报告：[营销 ROI PostgreSQL parity](reports/ip1-marketing-net-roi-postgres-host-2026-12-09.json)。测试范围是小型合成 fixture，不表示生产数据、性能或泛化结果。

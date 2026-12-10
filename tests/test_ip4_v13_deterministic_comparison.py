@@ -50,11 +50,14 @@ class IP4V13DeterministicComparisonTests(unittest.TestCase):
             tenant: {"passed": 22, "total": 22, "failures": []}
             for tenant in ("tenant-a", "tenant-b")}}
         mismatch = {"postgresql_sqlite_result_parity": {
-            "tenant-a": {"passed": 21, "total": 22, "failures": ["IP4V13-R02"]},
+            "tenant-a": {"passed": 21, "total": 22, "failures": ["IP4V13-R02"],
+                         "mismatch_categories": {"rows": 1}},
             "tenant-b": {"passed": 22, "total": 22, "failures": []}}}
 
         self.assertEqual(_database_parity(complete, True)["status"], "passed")
         self.assertEqual(_database_parity(mismatch, True)["status"], "failed")
+        self.assertEqual(_database_parity(mismatch, True)["tenants"]["tenant-a"]["mismatch_categories"],
+                         {"rows": 1})
         self.assertEqual(_database_parity({}, False), {"status": "not_run", "tenants": {}})
 
 
