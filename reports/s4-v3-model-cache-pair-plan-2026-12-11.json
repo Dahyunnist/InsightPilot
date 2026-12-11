@@ -1,0 +1,28 @@
+{
+  "status": "plan_ready_no_network",
+  "plan": {
+    "schema_version": 1,
+    "suite_id": "s4-v3-30",
+    "manifest_sha256": "dd64da4dfcbdea2f69a58e6174bab5f614a21fa759e0798f5fed3dd695a6c1d7",
+    "blind_sha256": "cdaa350c3b65da40f9b542ae5e9c0d2cc91c526382504660a29e848462475c27",
+    "gold_sha256": "e1ab80e9da147b3594fe7926ad8d467a1228e443e1be8de88d76964b960710ad",
+    "database_sha256": "f5309afaf1de375d09477105aea623f424e8db3ac43a382c08379c22633f7262",
+    "selected_case_ids_sha256": "0ca770608da2a4ce3feb2d1118cbaef75d7c862b7dc402307528e2972311bdf3",
+    "selected_case_count": 30,
+    "rounds": 2,
+    "semantic_cache_mode": "shared_agent_cold_then_warm",
+    "max_provider_requests": 120,
+    "peak_reserve_usd": 0.28224,
+    "project_cap_usd": 15.0,
+    "max_calls_per_case": 2,
+    "input_token_cap": 4000,
+    "completion_token_cap": 960,
+    "model": "deepseek-v4-flash",
+    "gold_sent_to_provider": false,
+    "database_rows_sql_and_query_results_sent_to_provider": false,
+    "ledger_sha256": "d176358c850b60b429338d719fcb756f51d0361ae0f5531ba64dfa077c1f2cca",
+    "runner_sha256": "92733087e62d718d640f37e5a9d11f24202f2abfb14dd312b230079382b13443"
+  },
+  "plan_sha256": "e45f0fb7995e65c398469588a6a3aefea4761ad8a3f4d22fd832feed9bfb98e2",
+  "inference_calls": 0
+}

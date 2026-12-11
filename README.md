@@ -82,6 +82,8 @@ IP-2 增加目录 v2 的分子/分母、业务域、时区与 freshness 元数�
 
 S4 v3 语义缓存 r16 于 2026-12-09 按当前语义配置重跑 30 道冻结合成题，冷/热各 30/30；报告绑定 blind、gold、50,000 单数据库、数据指纹、evaluator、agent、验证器、SQL 编译器、查询引擎、执行器与语义配置的 SHA-256，以及脱敏审计哈希。冷态规划器调用 23 次，热态 8 次；15 个已回答用例全部命中缓存。r16 单次本机 P95 为 39.537/39.933 ms；单次样本不证明稳定延迟收益。r16 通过。报告明确 0 模型调用、观测模型成本 USD 0、成本节省未测量；这是 RulePlanner/SQLite 确定性回归，不是模型盲测或生产性能测试。旧 r2-r15 报告均保留；r16 报告与脱敏审计见[语义缓存 r16 报告](docs/learning/s4-v3-semantic-cache-2026-12-09-r16.json)及[审计记录](docs/learning/s4-v3-semantic-cache-2026-12-09-r16.audit.jsonl)。IP-2 当前目录审计记录 11 个指标、0 次模型调用，见[IP-2 目录审计 r6](docs/learning/ip2-metric-catalog-audit-2026-12-09-r6.json)。
 
+新增 S4 v3 真实模型冷/热配对 runner：同一 Agent、相同 30 道冻结合成题和权限/数据范围，先冷运行再热重放；checkpoint 可恢复冷态计划，报告按真实 token usage 估算成本节省，缺失 usage 时不伪报节省。计划绑定模型、冻结数据和 ledger/source 哈希，不含题目或 gold；必须显式设置 `LLM_MODEL`，授权 ID 必须等于计划 SHA。离线 runner/cache 聚焦套件 **25 passed、9 subtests passed**。当前仅生成零网络计划：SHA-256 `e45f0fb7995e65c398469588a6a3aefea4761ad8a3f4d22fd832feed9bfb98e2`，模型 `deepseek-v4-flash`，30 题×2 轮、最多 120 请求、reserve `$0.28224`、project cap `$15`、inference_calls=0。真实冷/热模型效果与成本节省仍未测；执行前还需新鲜 provider balance 和 ledger 证据，并批准该精确 SHA。
+
 ## S7 企业合成基准与归因
 
 原 S0 固定夹具保持不变。新增 `data/enterprise_seed.py` 生成确定性 50,000 单、约 10,000 笔退款的扩展库，含 4 地区、4 渠道、6 品类、客户分层、20 活动、多触点权重、迟到入库退款和约 1% 缺失归因。运行 `python -m data.enterprise_seed` 后，以 `INSIGHTPILOT_DATABASE_PATH=data/insightpilot-enterprise.sqlite` 切换数据。`data.enterprise_seed.quality_report()` 输出 orphan、超额退款、权重错误、迟到行和归因覆盖率。新活动归因需 enterprise 数据版本；S0 上会澄清，不会发 SQL。表粒度和字段约束见 [enterprise 数据契约](docs/enterprise-data-contract.md)。

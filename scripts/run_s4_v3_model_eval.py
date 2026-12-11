@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import statistics
 import sqlite3
 import sys
 import time
@@ -27,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 from insightpilot.agent import InsightPilot
 from insightpilot.config import Settings
 from insightpilot.enterprise_evaluate import BudgetedPlanner, EvaluationBudget
-from insightpilot.planner import PlanError
+from insightpilot.planner import PlanError, QueryPlan
 from insightpilot.runner import MAX_VM_STEPS, QUERY_TIMEOUT_SECONDS
 from scripts.evaluate_s4_v3_product import _oracle
 
@@ -67,6 +68,51 @@ def reserve_for_scope(case_count: int, rounds: int) -> tuple[int, float]:
     each = (INPUT_CAP_TOKENS * PEAK_INPUT_USD_PER_MILLION +
             OUTPUT_CAP_TOKENS * PEAK_OUTPUT_USD_PER_MILLION) / 1_000_000
     return max_requests, round(max_requests * each, 8)
+
+
+def build_run_plan(*, selected_case_ids: set[str] | None = None, rounds: int = MAX_ROUNDS,
+                   semantic_cache_pair: bool = False, root: Path = ROOT) -> dict:
+    """Build a deterministic, no-network plan suitable for approval by SHA-256."""
+    _, manifest, cases, _, _, _ = _load_freeze(root)
+    all_ids = {case["case_id"] for case in cases}
+    selected = all_ids if selected_case_ids is None else set(selected_case_ids)
+    if not selected or not selected <= all_ids:
+        raise ValueError("S4 selected cases outside frozen set")
+    if semantic_cache_pair and (rounds != 2 or selected != all_ids):
+        raise ValueError("semantic-cache pair requires two rounds over all 30 frozen cases")
+    model_name = os.environ.get("LLM_MODEL")
+    if semantic_cache_pair and not model_name:
+        raise ValueError("semantic-cache plan requires LLM_MODEL in the process environment")
+    max_requests, reserve_usd = reserve_for_scope(len(selected), rounds)
+    manifest_path = root / MANIFEST.relative_to(ROOT)
+    blind_path = root / BLIND.relative_to(ROOT)
+    ledger_path = root / LEDGER.relative_to(ROOT)
+    payload = {
+        "schema_version": 1,
+        "suite_id": manifest["suite_id"],
+        "manifest_sha256": _sha(manifest_path),
+        "blind_sha256": _sha(blind_path),
+        "gold_sha256": manifest["gold_sha256"],
+        "database_sha256": manifest["database_sha256"],
+        "selected_case_ids_sha256": hashlib.sha256("\n".join(sorted(selected)).encode("utf-8")).hexdigest(),
+        "selected_case_count": len(selected),
+        "rounds": rounds,
+        "semantic_cache_mode": "shared_agent_cold_then_warm" if semantic_cache_pair else "isolated_agent_per_case",
+        "max_provider_requests": max_requests,
+        "peak_reserve_usd": reserve_usd,
+        "project_cap_usd": PROJECT_CAP_USD,
+        "max_calls_per_case": MAX_CALLS_PER_CASE,
+        "input_token_cap": INPUT_CAP_TOKENS,
+        "completion_token_cap": OUTPUT_CAP_TOKENS,
+        "model": model_name or "unspecified_for_zero-call_plan",
+        "gold_sent_to_provider": False,
+        "database_rows_sql_and_query_results_sent_to_provider": False,
+        "ledger_sha256": _sha(ledger_path),
+        "runner_sha256": _sha(Path(__file__)),
+    }
+    plan_sha = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    return {"status": "plan_ready_no_network", "plan": payload, "plan_sha256": plan_sha,
+            "inference_calls": 0}
 
 
 def _load_freeze(root: Path = ROOT) -> tuple[dict, dict, list[dict], Path, Path, Path]:
@@ -270,14 +316,80 @@ def _write_checkpoint(path: Path, checkpoint: dict) -> None:
 
 
 def _checkpoint_contract(manifest: dict, manifest_path: Path, authorization_id: str,
-                         case_ids: set[str], rounds: int) -> dict:
+                         case_ids: set[str], rounds: int, *, semantic_cache_pair: bool = False) -> dict:
     return {"schema_version": 1, "suite_id": manifest["suite_id"],
             "authorization_sha256": hashlib.sha256(authorization_id.encode("utf-8")).hexdigest(),
             "manifest_sha256": _sha(manifest_path),
             "selected_case_ids_sha256": hashlib.sha256("\n".join(sorted(case_ids)).encode("utf-8")).hexdigest(),
             "rounds": rounds,
+            "semantic_cache_pair": semantic_cache_pair,
             "blind_sha256": manifest["blind_sha256"], "gold_sha256": manifest["gold_sha256"],
             "database_sha256": manifest["database_sha256"]}
+
+
+def _restore_semantic_cache(core: InsightPilot, cases: list[dict], cold_results: dict) -> None:
+    """Rebuild warm plans from private checkpoint results after a process restart."""
+    for case in cases:
+        result = cold_results.get(case["case_id"])
+        if not isinstance(result, dict) or result.get("status") != "answered" or result.get("cache_hit") is not False:
+            continue
+        plan_data = result.get("plan") or {}
+        metric_id = (result.get("metric") or {}).get("id")
+        data_version = result.get("data_version")
+        if (not metric_id or not isinstance(data_version, str) or not data_version
+                or not all(plan_data.get(key) for key in ("start_date_inclusive", "end_date_exclusive"))):
+            continue
+        plan = QueryPlan(
+            metric_id=metric_id,
+            start_date=plan_data["start_date_inclusive"],
+            end_date=plan_data["end_date_exclusive"],
+            region=plan_data.get("region"),
+            dimension=plan_data.get("dimension"),
+            periods=tuple(tuple(period) for period in plan_data.get("periods", [])),
+            metric_version=plan_data.get("metric_version"),
+        )
+        core.semantic_cache.put(
+            case["question"], plan, tenant_id=core.tenant_id, permission_scope=(),
+            authorized_region=None, data_version=data_version,
+            data_fingerprint=result.get("data_fingerprint"),
+            catalog_version=core.semantic_model["catalog_version"],
+        )
+
+
+def _round_cache_summary(results: dict, *, per_call_usd: float) -> dict:
+    rows = list(results.values())
+    model_calls = sum(int(row.get("model_call_count", 0)) for row in rows)
+    cache_hits = sum(row.get("cache_hit") is True for row in rows)
+    analysis_latencies = [row["elapsed_ms"] for row in rows
+                          if isinstance(row.get("elapsed_ms"), (int, float))]
+    provider_latencies = [call["latency_ms"] for row in rows for call in row.get("model_calls", [])
+                          if isinstance(call, dict) and isinstance(call.get("latency_ms"), (int, float))]
+    usage_records = [call.get("usage") for row in rows for call in row.get("model_calls", [])
+                     if isinstance(call, dict)]
+    missing_usage = sum(not isinstance(usage, dict) or
+                        not isinstance(usage.get("prompt_tokens"), int) or
+                        not isinstance(usage.get("completion_tokens"), int)
+                        for usage in usage_records)
+    prompt_tokens = sum(usage.get("prompt_tokens", 0) for usage in usage_records if isinstance(usage, dict))
+    completion_tokens = sum(usage.get("completion_tokens", 0) for usage in usage_records if isinstance(usage, dict))
+    observed_cost = None if missing_usage else round(
+        prompt_tokens * PEAK_INPUT_USD_PER_MILLION / 1_000_000 +
+        completion_tokens * PEAK_OUTPUT_USD_PER_MILLION / 1_000_000, 8)
+    return {
+        "analysis_count": len(rows),
+        "cache_hits": cache_hits,
+        "cache_hit_rate": round(cache_hits / len(rows), 4) if rows else None,
+        "model_calls": model_calls,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "missing_usage_call_count": missing_usage,
+        "observed_cost_estimate_usd": observed_cost,
+        "cost_upper_bound_usd": round(model_calls * per_call_usd, 8),
+        "median_analysis_latency_ms": round(statistics.median(analysis_latencies), 3)
+        if analysis_latencies else None,
+        "median_provider_latency_ms": round(statistics.median(provider_latencies), 3)
+        if provider_latencies else None,
+    }
 
 
 def _load_checkpoint(path: Path, contract: dict, case_ids: set[str], *, resume: bool,
@@ -438,7 +550,8 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
              ledger_evidence: dict, *, authorization_id: str,
              checkpoint_path: Path, resume: bool = False,
              planner_factory=S4BudgetedPlanner, selected_case_ids: set[str] | None = None,
-             rounds: int = MAX_ROUNDS) -> dict:
+             rounds: int = MAX_ROUNDS, semantic_cache_pair: bool = False,
+             approval_plan_sha256: str | None = None) -> dict:
     """Execute only when called explicitly; reports aggregate counts, never case payloads."""
     plan, manifest, cases, gold_path, database, labels_path = _load_freeze(root)
     manifest_path = root / MANIFEST.relative_to(ROOT)
@@ -451,6 +564,14 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
     selected = all_case_ids if selected_case_ids is None else set(selected_case_ids)
     if not selected or not selected <= all_case_ids:
         raise ValueError("S4 selected cases outside frozen set")
+    if semantic_cache_pair and (rounds != 2 or selected != all_case_ids):
+        raise ValueError("semantic-cache pair requires two rounds over all 30 frozen cases")
+    run_plan = build_run_plan(selected_case_ids=selected, rounds=rounds,
+                              semantic_cache_pair=semantic_cache_pair, root=root)
+    if approval_plan_sha256 is not None and approval_plan_sha256 != run_plan["plan_sha256"]:
+        raise ValueError("run plan changed after approval preflight")
+    if semantic_cache_pair and approval_plan_sha256 != run_plan["plan_sha256"]:
+        raise ValueError("semantic-cache pair requires a matching approved plan SHA-256")
     cases = [case for case in cases if case["case_id"] in selected]
     max_requests, reserve_usd = reserve_for_scope(len(cases), rounds)
     fresh_remaining = _validate_fresh_ledger_evidence(ledger_evidence, reserve_usd)
@@ -463,7 +584,8 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
     labels = json.loads(labels_path.read_text(encoding="utf-8"))
 
     case_ids = {case["case_id"] for case in cases}
-    checkpoint_contract = _checkpoint_contract(manifest, manifest_path, authorization_id, case_ids, rounds)
+    checkpoint_contract = _checkpoint_contract(manifest, manifest_path, authorization_id, case_ids, rounds,
+                                               semantic_cache_pair=semantic_cache_pair)
     checkpoint = _load_checkpoint(checkpoint_path, checkpoint_contract, case_ids, resume=resume,
                                   rounds=rounds, max_requests=max_requests)
     if not checkpoint_path.exists():
@@ -485,6 +607,10 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
                                 prompt_tokens=INPUT_CAP_TOKENS, completion_tokens=OUTPUT_CAP_TOKENS,
                                 reserved_calls=checkpoint["reserved_calls"],
                                 reservation_hook=persist_reservation, usage_hook=persist_usage)
+    shared_planner = planner_factory(settings, budget) if semantic_cache_pair else None
+    shared_core = InsightPilot(shared_planner, database, tracer=None) if semantic_cache_pair else None
+    if semantic_cache_pair and resume:
+        _restore_semantic_cache(shared_core, cases, checkpoint["case_results"].get("0", {}))
     passed_per_round = []
     scored_per_round = []
     completed_rounds = 0
@@ -497,10 +623,11 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
                     continue
                 if budget.calls >= max_requests:
                     raise RuntimeError("S4 model request budget exhausted")
-                planner = planner_factory(settings, budget)
+                planner = shared_planner if semantic_cache_pair else planner_factory(settings, budget)
                 if hasattr(planner, "begin_case"):
                     planner.begin_case()
-                result = InsightPilot(planner, database, tracer=None).analyze(case["question"])
+                core = shared_core if semantic_cache_pair else InsightPilot(planner, database, tracer=None)
+                result = core.analyze(case["question"])
                 round_results[case["case_id"]] = result
                 _write_checkpoint(checkpoint_path, checkpoint)
         except Exception as exc:  # Keep an aggregate failure artifact; never serialize response bodies.
@@ -550,9 +677,27 @@ def evaluate(root: Path, settings: Settings, balance: dict, output: Path,
                             passed=passed_per_round, balance=balance, failure_class=failure_class,
                             rounds_planned=rounds, maximum_requests=max_requests,
                             reserve_usd=reserve_usd, selected_case_count=len(cases))
+    report["plan_sha256"] = run_plan["plan_sha256"]
+    report["semantic_cache_mode"] = run_plan["plan"]["semantic_cache_mode"]
     report["fresh_project_ledger_remaining_usd"] = round(fresh_remaining, 8)
     report["scored_per_round"] = scored_per_round
     report["peak_list_price_estimate_usd"] = round(budget.estimated_usd, 8)
+    if semantic_cache_pair:
+        cache_rounds = [_round_cache_summary(checkpoint["case_results"].get(str(index), {}),
+                                             per_call_usd=budget.per_call_usd)
+                        for index in range(rounds)]
+        report["semantic_cache_comparison"] = {
+            "cold_round": cache_rounds[0],
+            "warm_round": cache_rounds[1],
+            "model_calls_saved": max(0, cache_rounds[0]["model_calls"] - cache_rounds[1]["model_calls"]),
+            "observed_cost_savings_usd": (
+                round(cache_rounds[0]["observed_cost_estimate_usd"] -
+                      cache_rounds[1]["observed_cost_estimate_usd"], 8)
+                if cache_rounds[0]["observed_cost_estimate_usd"] is not None and
+                cache_rounds[1]["observed_cost_estimate_usd"] is not None else None
+            ),
+            "method": "same InsightPilot instance; cold pass then replay same 30 questions and scope",
+        }
     report = sanitized_run_report(report)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -563,7 +708,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="write zero-call preflight report")
     parser.add_argument("--check-balance", action="store_true", help="read provider balance only; no inference")
+    parser.add_argument("--plan-only", action="store_true", help="print a deterministic plan and its approval SHA; no network calls")
     parser.add_argument("--execute", action="store_true", help="run model evaluation after explicit approval")
+    parser.add_argument("--semantic-cache-pair", action="store_true",
+                        help="run cold and warm rounds through one shared agent cache; requires all 30 cases and --rounds 2")
     parser.add_argument("--authorization-id", help="human approval reference for this exact frozen run scope")
     parser.add_argument("--case-ids", nargs="+", help="optional subset of frozen case IDs")
     parser.add_argument("--rounds", type=int, default=MAX_ROUNDS, help="rounds to run, 1-5")
@@ -580,15 +728,27 @@ def main() -> int:
         parser.error("--authorization-id must contain 1-128 characters")
     if args.resume and not args.execute:
         parser.error("--resume requires --execute")
+    if args.semantic_cache_pair and args.rounds != 2:
+        parser.error("--semantic-cache-pair requires --rounds 2")
+    _, _, frozen_cases, _, _, _ = _load_freeze(ROOT)
+    frozen_ids = {case["case_id"] for case in frozen_cases}
+    selected_ids = frozen_ids if args.case_ids is None else set(args.case_ids)
+    if not selected_ids or not selected_ids <= frozen_ids:
+        parser.error("--case-ids must be a non-empty subset of the frozen suite")
+    try:
+        run_plan = build_run_plan(selected_case_ids=selected_ids, rounds=args.rounds,
+                                  semantic_cache_pair=args.semantic_cache_pair)
+    except ValueError as exc:
+        parser.error(str(exc))
+    required_reserve = run_plan["plan"]["peak_reserve_usd"]
+    if args.plan_only:
+        print(json.dumps(run_plan, ensure_ascii=True, indent=2))
+        return 0
     if args.execute:
         if args.rounds < 1 or args.rounds > MAX_ROUNDS:
             parser.error(f"--rounds must be 1-{MAX_ROUNDS}")
-        _, _, frozen_cases, _, _, _ = _load_freeze(ROOT)
-        frozen_ids = {case["case_id"] for case in frozen_cases}
-        selected_ids = frozen_ids if args.case_ids is None else set(args.case_ids)
-        if not selected_ids or not selected_ids <= frozen_ids:
-            parser.error("--case-ids must be a non-empty subset of the frozen suite")
-        max_requests, required_reserve = reserve_for_scope(len(selected_ids), args.rounds)
+        if args.semantic_cache_pair and args.authorization_id != run_plan["plan_sha256"]:
+            parser.error("--semantic-cache-pair authorization-id must equal the displayed plan SHA-256")
         if args.ledger_remaining_usd is None or not args.ledger_checked_at_utc:
             parser.error("--execute requires fresh --ledger-remaining-usd and --ledger-checked-at-utc")
         ledger_evidence = {"remaining_usd": args.ledger_remaining_usd,
@@ -604,12 +764,18 @@ def main() -> int:
         checkpoint_path = _cli_output_path(ROOT, args.checkpoint or checkpoint_default)
         report = evaluate(ROOT, settings, balance, _cli_output_path(ROOT, args.output), ledger_evidence,
                           authorization_id=args.authorization_id, checkpoint_path=checkpoint_path,
-                           resume=args.resume, selected_case_ids=selected_ids, rounds=args.rounds)
+                           resume=args.resume, selected_case_ids=selected_ids, rounds=args.rounds,
+                          semantic_cache_pair=args.semantic_cache_pair,
+                          approval_plan_sha256=run_plan["plan_sha256"])
     else:
         report = preflight(ROOT)
+        report["plan_sha256"] = run_plan["plan_sha256"]
+        report["semantic_cache_mode"] = run_plan["plan"]["semantic_cache_mode"]
+        report["maximum_requests"] = run_plan["plan"]["max_provider_requests"]
+        report["peak_reserve_usd"] = run_plan["plan"]["peak_reserve_usd"]
         if args.check_balance:
             settings = _settings_from_environment()
-            report["provider_balance"] = _provider_balance(settings, peak_reserve_usd())
+            report["provider_balance"] = _provider_balance(settings, required_reserve)
         report_path = _cli_output_path(ROOT, args.output)
         if report_path.exists():
             raise SystemExit("refusing to overwrite report")

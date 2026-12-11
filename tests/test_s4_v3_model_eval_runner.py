@@ -1,8 +1,10 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from insightpilot.config import Settings
@@ -27,6 +29,137 @@ class _FakeResponse:
 
 
 class S4V3ModelEvalRunnerTests(unittest.TestCase):
+    def test_semantic_cache_pair_plan_is_full_suite_and_two_pass_budgeted(self):
+        with patch.dict(os.environ, {"LLM_MODEL": "synthetic-test-model"}):
+            plan = runner.build_run_plan(semantic_cache_pair=True, rounds=2)
+        self.assertEqual(plan["status"], "plan_ready_no_network")
+        self.assertEqual(plan["inference_calls"], 0)
+        self.assertEqual(plan["plan"]["selected_case_count"], 30)
+        self.assertEqual(plan["plan"]["rounds"], 2)
+        self.assertEqual(plan["plan"]["max_provider_requests"], 120)
+        self.assertAlmostEqual(plan["plan"]["peak_reserve_usd"], 0.28224)
+        self.assertEqual(plan["plan"]["semantic_cache_mode"], "shared_agent_cold_then_warm")
+        self.assertEqual(plan["plan"]["model"], "synthetic-test-model")
+
+    def test_semantic_cache_pair_plan_requires_explicit_model_identity(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "requires LLM_MODEL"):
+                runner.build_run_plan(semantic_cache_pair=True, rounds=2)
+
+    def test_semantic_cache_pair_reuses_one_core_and_reports_cold_warm_cost(self):
+        _, _, cases, _, _, labels_path = runner._load_freeze()
+        labels = json.loads(labels_path.read_text(encoding="utf-8"))
+        kinds = {case["question"]: labels[case["case_id"]] for case in cases}
+        instances = []
+
+        class FakePlanner:
+            def __init__(self, _settings, budget):
+                self.budget = budget
+
+            def begin_case(self):
+                pass
+
+        class FakeCore:
+            def __init__(self, planner, *_args, **_kwargs):
+                self.planner = planner
+                self.cache = set()
+                instances.append(self)
+
+            def analyze(self, question):
+                kind = kinds[question]
+                if kind != "numeric":
+                    return {"status": "clarify" if kind == "ambiguity" else "refused",
+                            "cache_hit": False, "model_call_count": 0, "model_calls": [], "elapsed_ms": 1.0}
+                cache_hit = question in self.cache
+                if not cache_hit:
+                    self.cache.add(question)
+                    usage = {"prompt_tokens": 10, "completion_tokens": 2}
+                    self.planner.budget.reserve()
+                    self.planner.budget.record(usage)
+                    calls = [{"latency_ms": 5.0, "usage": usage}]
+                else:
+                    calls = []
+                return {"status": "answered", "cache_hit": cache_hit,
+                        "model_call_count": len(calls), "model_calls": calls,
+                        "elapsed_ms": 2.0, "plan": {}, "metric": {}}
+
+        fresh = datetime.now(timezone.utc).isoformat()
+        with patch.dict(os.environ, {"LLM_MODEL": "synthetic-test-model"}):
+            paired_plan = runner.build_run_plan(semantic_cache_pair=True, rounds=2)
+        settings = Settings(api_key="unused", base_url="http://127.0.0.1/v1", model="synthetic",
+                            timeout_seconds=1, max_completion_tokens=960,
+                            database_path=runner.ROOT / ".tmp/s4-v3-30/enterprise-50k-250k.sqlite")
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"LLM_MODEL": "synthetic-test-model"}), \
+                patch.object(runner, "InsightPilot", FakeCore):
+            root = Path(td)
+            report = runner.evaluate(
+                runner.ROOT, settings, {"sufficient": True, "available_usd": 1.0}, root / "paired.json",
+                {"remaining_usd": 1.0, "checked_at_utc": fresh},
+                authorization_id="synthetic-cache-pair-test", checkpoint_path=root / "checkpoint.json",
+                planner_factory=FakePlanner, rounds=2, semantic_cache_pair=True,
+                approval_plan_sha256=paired_plan["plan_sha256"],
+            )
+
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["actual_requests"], 15)
+        self.assertEqual(len(instances), 1)
+        cold = report["semantic_cache_comparison"]["cold_round"]
+        warm = report["semantic_cache_comparison"]["warm_round"]
+        self.assertEqual(cold["analysis_count"], 30)
+        self.assertEqual(cold["model_calls"], 15)
+        self.assertEqual(cold["cache_hits"], 0)
+        self.assertEqual(warm["analysis_count"], 30)
+        self.assertEqual(warm["model_calls"], 0)
+        self.assertEqual(warm["cache_hits"], 15)
+        self.assertEqual(report["semantic_cache_comparison"]["model_calls_saved"], 15)
+        self.assertGreater(report["semantic_cache_comparison"]["observed_cost_savings_usd"], 0)
+
+    def test_cache_summary_uses_standard_even_sample_medians(self):
+        summary = runner._round_cache_summary({
+            "a": {"elapsed_ms": 2.0, "model_call_count": 1,
+             "model_calls": [{"latency_ms": 4.0, "usage": {"prompt_tokens": 1, "completion_tokens": 1}}]},
+            "b": {"elapsed_ms": 8.0, "model_call_count": 1,
+             "model_calls": [{"latency_ms": 10.0, "usage": {"prompt_tokens": 1, "completion_tokens": 1}}]},
+        }, per_call_usd=0.001)
+        self.assertEqual(summary["median_analysis_latency_ms"], 5.0)
+        self.assertEqual(summary["median_provider_latency_ms"], 7.0)
+
+    def test_resume_restores_only_successful_cold_semantic_plans(self):
+        inserted = []
+        core = SimpleNamespace(
+            semantic_cache=SimpleNamespace(put=lambda question, plan, **scope: inserted.append((question, plan, scope))),
+            tenant_id="tenant-a",
+            semantic_model={"catalog_version": "catalog-v1"},
+        )
+        cases = [
+            {"case_id": "good", "question": "synthetic question"},
+            {"case_id": "refused", "question": "refused question"},
+            {"case_id": "bad-version", "question": "incomplete checkpoint"},
+        ]
+        cold_results = {
+            "good": {"status": "answered", "cache_hit": False, "metric": {"id": "metric-a"},
+                     "plan": {"start_date_inclusive": "2026-01-01", "end_date_exclusive": "2026-02-01",
+                              "region": None, "dimension": None, "periods": [], "metric_version": "v1"},
+                     "data_version": "dataset-v1", "data_fingerprint": "fingerprint-a"},
+            "refused": {"status": "refused", "cache_hit": False, "metric": {"id": "metric-a"},
+                        "plan": {"start_date_inclusive": "2026-01-01", "end_date_exclusive": "2026-02-01"},
+                        "data_version": "dataset-v1"},
+            "bad-version": {"status": "answered", "cache_hit": False, "metric": {"id": "metric-a"},
+                             "plan": {"start_date_inclusive": "2026-01-01", "end_date_exclusive": "2026-02-01"}},
+        }
+
+        runner._restore_semantic_cache(core, cases, cold_results)
+
+        self.assertEqual(len(inserted), 1)
+        question, plan, scope = inserted[0]
+        self.assertEqual(question, "synthetic question")
+        self.assertEqual(plan.metric_id, "metric-a")
+        self.assertEqual(plan.start_date, "2026-01-01")
+        self.assertEqual(scope["tenant_id"], "tenant-a")
+        self.assertEqual(scope["data_version"], "dataset-v1")
+        self.assertEqual(scope["data_fingerprint"], "fingerprint-a")
+        self.assertEqual(scope["catalog_version"], "catalog-v1")
+
     def test_targeted_four_case_single_round_reserve_is_bounded(self):
         calls, reserve = runner.reserve_for_scope(4, 1)
         self.assertEqual(calls, 8)
