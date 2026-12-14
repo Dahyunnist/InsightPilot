@@ -164,7 +164,7 @@ class EntryPointCoreFactoryTests(unittest.TestCase):
             with patch.object(cli, "build_core", wraps=agent.build_core) as cli_factory, \
                     patch.object(cli, "load_settings", return_value=self.settings), \
                     contextlib.redirect_stdout(io.StringIO()) as output, \
-                    patch.object(sys, "argv", ["insightpilot", "2026-10-05 至 2026-10-12 退款金额率"]):
+                    patch.object(sys, "argv", ["insightpilot", "--json", "2026-10-05 至 2026-10-12 退款金额率"]):
                 cli.main()
                 self.assertEqual(json.loads(output.getvalue())["query_backend"], "sqlite")
                 cli_factory.assert_called_once_with(self.settings)
