@@ -11,6 +11,8 @@ ROOT = PLAN.parents[1]
 class S4V3ModelBudgetPlanTests(unittest.TestCase):
     def test_readme_separates_22_case_model_result_from_s4_30_case_boundary_suite(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
         comparison = json.loads((ROOT / "reports/ip4-retrieval-ablation-model.json").read_text(encoding="utf-8"))
         preflight = json.loads((ROOT / "reports/s4-v3-model-eval-preflight-2026-12-02.json").read_text(encoding="utf-8"))
         arms = {row["arm"]: row for row in comparison["arms"]}

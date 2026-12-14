@@ -90,6 +90,8 @@ class SemanticCacheAuditTests(unittest.TestCase):
         self.assertTrue(report["status_and_oracle_results_stable"])
         self.assertFalse(Path(report["audit_jsonl"]).is_absolute())
         readme = (root / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (root / "DEVELOPMENT.md").read_text(encoding="utf-8")
         for documented_value in ("23 次", "热态 8 次", "39.537/39.933 ms", "0 模型调用",
                                  "成本节省未测量", "不是模型盲测", "旧 r2-r15 报告均保留"):
             self.assertIn(documented_value, readme)
@@ -129,6 +131,8 @@ class SemanticCacheAuditTests(unittest.TestCase):
         self.assertIn("No LLM cost", report["sample_boundary"])
 
         readme = (root / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (root / "DEVELOPMENT.md").read_text(encoding="utf-8")
         self.assertIn("旧 r2-r15 报告均保留", readme)
 
     def test_cache_isolated_by_tenant_permission_region_and_data_identity(self):

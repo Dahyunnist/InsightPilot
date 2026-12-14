@@ -222,6 +222,8 @@ class IP1SqlitePostgresParityTests(unittest.TestCase):
         self.assertEqual(report["tenant_rls"]["probes"]["missing"]["visible_refunds"], 0)
         self.assertEqual(report["model_calls"], 0)
         readme = (root / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (root / "DEVELOPMENT.md").read_text(encoding="utf-8")
         self.assertIn("PostgreSQL schema 只在合成 fixture 验证，未在生产数据库验收", readme)
         self.assertEqual(cleanup["status"], "passed")
         self.assertEqual(cleanup["container_count"], 0)

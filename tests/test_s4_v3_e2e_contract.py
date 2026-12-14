@@ -142,6 +142,8 @@ class S4V3EndToEndContractTests(unittest.TestCase):
         report = json.loads(report_path.read_text(encoding="utf-8"))
         expected = ", ".join(str(row["p95_ms"]) for row in report["runs"])
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (Path(__file__).resolve().parents[1] / "DEVELOPMENT.md").read_text(encoding="utf-8")
         stage = (Path(__file__).resolve().parents[1] / "docs/learning/stage-S4-v3.md").read_text(encoding="utf-8")
         self.assertIn(expected, readme)
         self.assertIn(expected, stage)

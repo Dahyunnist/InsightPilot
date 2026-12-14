@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class S4V3SyntheticDatasetQualityTests(unittest.TestCase):
     def test_readme_links_synthetic_scope_and_distinguishes_budget_observation_from_interception(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
         manifest = json.loads((ROOT / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["order_count"], 50_000)
         self.assertEqual(manifest["case_count"], 30)

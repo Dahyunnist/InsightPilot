@@ -70,6 +70,8 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
         values = ", ".join(str(row["p95_ms"]) for row in report["runs"])
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
         stage = (ROOT / "docs/learning/stage-S4-v3.md").read_text(encoding="utf-8")
         for text in (readme, stage):
             self.assertIn(values, text)
@@ -81,6 +83,8 @@ class S4V3CurrentRepeatabilityReportTests(unittest.TestCase):
 
     def test_business_boundary_rejects_free_text_to_sql(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert "(DEVELOPMENT.md)" in readme
+        readme = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
         for phrase in ("固定分子、分母、日期窗和数据版本", "自由 Text-to-SQL",
                        "难以稳定审计和重放", "已批准口径的问题应澄清或拒绝"):
             self.assertIn(phrase, readme)
