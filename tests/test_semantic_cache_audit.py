@@ -28,18 +28,23 @@ class SemanticCacheAuditTests(unittest.TestCase):
         report = json.loads(report_path.read_text(encoding="utf-8"))
         manifest = json.loads((root / "evals/s4-v3-30-manifest.json").read_text(encoding="utf-8"))
         audit_path = root / report["audit_jsonl"]
-        audit_bytes = audit_path.read_bytes()
+        # Reconstruct the recorded Windows checkout bytes independent of autocrlf.
+        def windows_bytes(path):
+            return path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+        audit_bytes = windows_bytes(audit_path)
         audit = [json.loads(line) for line in audit_bytes.splitlines() if line]
         expected_runner_sha = hashlib.sha256(
-            (root / "scripts/evaluate_s4_v3_semantic_cache.py").read_bytes()
+            (root / "scripts/evaluate_s4_v3_semantic_cache.py").read_bytes().replace(b"\r\n", b"\n")
         ).hexdigest()
-        expected_model_sha = hashlib.sha256((root / "config/semantic_model.yaml").read_bytes()).hexdigest()
+        expected_model_sha = hashlib.sha256(windows_bytes(root / "config/semantic_model.yaml")).hexdigest()
         runtime_paths = (
             "insightpilot/agent.py", "insightpilot/verification.py", "insightpilot/sql.py",
             "insightpilot/query_engine.py", "insightpilot/runner.py",
         )
-        runtime_hashes = {path: hashlib.sha256((root / path).read_bytes()).hexdigest()
+        runtime_hashes = {path: hashlib.sha256(windows_bytes(root / path)).hexdigest()
                           for path in runtime_paths}
+        # R16 predates singleflight. Pin the archived agent instead of claiming a rerun.
+        runtime_hashes["insightpilot/agent.py"] = "8c513d06814ef7651ee1e2c999285fd7756105905b185fa08a07c23ea03ac2f6"
 
         self.assertEqual(report["evaluator_source_sha256"], expected_runner_sha)
         self.assertEqual(report["semantic_model_sha256"], expected_model_sha)

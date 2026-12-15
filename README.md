@@ -4,6 +4,12 @@
 
 [数据字典](docs/data-dictionary.md) · [API 与 MCP 接入](docs/quickstart-evaluation.md) · [演示指南](docs/demo.md)
 
+## 离线退款对话
+
+在已安装依赖的仓库根目录执行 `python -m scripts.dialogue_demo`。演示会先问清订单率或金额率，再追问日期。回复“改成11月”会保留地区和分组。权限不足时提示检查授权，不代替用户扩大权限。
+
+使用合成库交互请看[演示和恢复步骤](docs/demo.md)。`--session` 启用本机规则会话，原单轮 CLI、API、MCP 保持各自入口。[九题离线复测](reports/upgrade-evaluation/README.md)中，两种带澄清的脚本各通过 9/9，未调用模型。详见[架构决策](docs/adr-dialogue-v2.md)。
+
 ## 本地运行
 
 使用 Python 3.11 或更高版本。先用自带的合成数据跑通本地查询，无需数据库服务或模型密钥。 以下命令使用 PowerShell。

@@ -1,5 +1,43 @@
 # InsightPilot 五分钟演示
 
+## 新版离线对话与异常恢复
+
+在仓库根目录打开新的 PowerShell 窗口。已有项目环境可跳过安装。新环境需要预先备好依赖，下列安装命令仅在允许下载时执行。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+离线演示用临时 S0 合成库，显式会话无需模型配置。第一条演示命令可独立运行。交互示例另建唯一文件，避免种子脚本覆盖已有数据库。
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py -m scripts.dialogue_demo
+$id = [guid]::NewGuid().ToString('N')
+$env:INSIGHTPILOT_DATABASE_PATH = "data/demo-$id.sqlite"
+& $py -c "import os; from data.seed import create_database; create_database(os.environ['INSIGHTPILOT_DATABASE_PATH'])"
+& $py -m insightpilot.cli --session $id --version 0 '华东按渠道退款率'
+& $py -m insightpilot.cli --session $id --version 1 '金额率'
+& $py -m insightpilot.cli --session $id --version 2 '2026年10月'
+& $py -m insightpilot.cli --session $id --version 1 '订单率'
+& $py -m insightpilot.cli --session $id --version 3 '改成11月'
+& $py -m insightpilot.cli --session $id
+```
+
+第四次请求故意提交旧版本，应提示冲突。确认条件后按当前版本重试。交互中输入“删除分组”移除维度，`/cancel` 放弃待补信息并保留上次成功条件，`/clear` 或 `/new` 清空条件，`/exit` 退出。单轮可加 `--json` 查看版本。权限变化或空闲 30 分钟后，用新 ID 重建会话。权限不足时请管理员确认访问范围。此示例要求本地具备退款读取权限和华东可见性。
+
+## 获批后才使用模型
+
+以下是已有单轮 CLI 的独立示例，本轮未执行。保留上方合成库路径，由获授权的运行环境提供 LLM_API_KEY、LLM_BASE_URL、LLM_MODEL。先核验服务商余额、项目账本、单次最坏费用、出站内容和批准范围。缺一项即停。禁止使用生产库，禁止粘贴密钥。超时先查请求记录和计费，再决定是否重试。
+
+```powershell
+$env:INSIGHTPILOT_DATABASE_URL = ''
+& $py -m insightpilot.cli '2026-10-05 到 2026-10-11 华东退款金额率是多少？'
+```
+
+单问演示不能替代四组模型实验。下文为原服务演示流程，需要另行配置服务和权限。
+
 完整安装、API/MCP 启动和评测复现步骤见 [快速启动与复现](quickstart-evaluation.md)。
 
 ## 演示顺序

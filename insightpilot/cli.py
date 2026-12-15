@@ -115,10 +115,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="insightpilot", description="只读业务分析。省略问题进入对话。")
     parser.add_argument("question", nargs="?", help="一次性提问")
     parser.add_argument("--json", action="store_true", help="单次提问时输出完整 JSON，供脚本使用")
+    parser.add_argument("--session", help="本地离线退款会话 ID")
+    parser.add_argument("--version", type=int, help="期望的会话版本")
     args = parser.parse_args()
     if args.json and not args.question:
         parser.error("--json 需要同时提供一个问题")
     try:
+        if args.session is not None:
+            from .session_cli import chat
+            return chat(args)
         settings = load_settings(Path.cwd())
         session = Session(build_core(settings))
         if args.question is None:

@@ -158,6 +158,8 @@ class InsightPilot:
         result["model_latency_ms"] = getattr(self.planner, "last_call_latency_ms", None)
         result["model_call_count"] = getattr(self.planner, "last_call_count", 0)
         result["model_calls"] = list(getattr(self.planner, "last_calls", []))
+        if result.get("cache_hit") or result.get("reason") == "shared_plan_unavailable":
+            result.update(model_calls=[], model_call_count=0, model_usage=None, model_latency_ms=None)
         result["response_model"] = getattr(self.planner, "last_response_model", None)
         status = result.get("status")
         terminal_stage = result.get("stage")
@@ -216,7 +218,22 @@ class InsightPilot:
                        "authorized_region": authorized_region, "data_version": dataset_version,
                        "data_fingerprint": data_fingerprint,
                        "catalog_version": self.semantic_model["catalog_version"]}
+        with self.semantic_cache.flight(question, cache_scope, cancel_event) as leader:
+            return self._execute_scoped(question, run_id, cancel_event, cache_scope,
+                                        reference_identity_verified, leader)
+
+    def _execute_scoped(self, question, run_id, cancel_event, cache_scope,
+                        reference_identity_verified, leader):
+        tenant_id = trusted_tenant_id = cache_scope["tenant_id"]
+        authorized_region = cache_scope["authorized_region"]
+        dataset_version = cache_scope["data_version"]
+        data_fingerprint = cache_scope["data_fingerprint"]
+        if cancel_event and cancel_event.is_set():
+            return {"run_id": run_id, "status": "cancelled", "stage": "planning"}
         plan = self.semantic_cache.get(question, **cache_scope)
+        if not leader and plan is None:
+            return {"run_id": run_id, "status": "failed", "stage": "planning",
+                    "reason": "shared_plan_unavailable", "message": "同一请求未完成复核，未重复调用模型。"}
         cache_hit = plan is not None
         try:
             if plan is None:
@@ -258,8 +275,10 @@ class InsightPilot:
             return {"run_id": run_id, "status": "clarify", "stage": "dataset",
                     "message": "当前数据契约不支持该指标；请切换到目录所列的数据版本。",
                     "required_data_versions": list(metric.required_data_versions), "actual_data_version": dataset_version}
-        if not cache_hit:
-            self.semantic_cache.put(question, plan, **cache_scope)
+        scopes = cache_scope["permission_scope"]
+        if scopes and not set(metric.access_scopes).issubset(scopes):
+            return {"run_id": run_id, "status": "refused", "reason": "insufficient_scope",
+                    "message": "当前账号没有该指标的读取权限。"}
         try:
             with start_span(self.tracer, "insightpilot.agent.sql_compile"):
                 compiled = compile_query(plan, semantic_model=self.semantic_model)
@@ -295,6 +314,8 @@ class InsightPilot:
                     "failure_detail": {"layer": "verification", "category": "independent_reconciliation",
                                        "backend": self.query_engine.backend_name,
                                        "tenant_context": "bound" if trusted_tenant_id else "missing"}}
+        if not cache_hit:
+            self.semantic_cache.put(question, plan, **cache_scope)
         return {
             "run_id": run_id,
             "status": "answered",

@@ -1,0 +1,35 @@
+{
+  "inputs": {
+    "scripts/upgrade_eval.py": "0e1c8a80d8fa88853af7bdcdb074882da6acefbbc613926842abc658c8378601",
+    "data/seed.py": "db9e9e13e322d1f0fb382597fae70e80b7778e42a188d52efa4d2699f3c23be1",
+    "requirements.txt": "a44d6c437927b2d5cc162e1580cdf72ef8a3d72391ca121c577868494e7f168b",
+    "config/semantic_model.yaml": "2af5df99261008aad674dc3182ceac707f6fde37f8945945942d69fcf407cc8f",
+    "insightpilot/dialogue.py": "fe316168014e7215c828755f2172f9be30097ae0dcbd41d46babe1378d87ada7",
+    "insightpilot/sql.py": "812aa57902c7706d1b7bf0938d443f226308f21c408c205cfd93943f12bb9930",
+    "insightpilot/runner.py": "e3e3ac29e5c2da7888fe63b54b796b260ed6a41f72f3af2d8379152254617011",
+    "insightpilot/sql_policy.py": "8cd032442fda5ecf40ba2cf75b1bec1348f1564100f2746ad6ce68fb9241f846",
+    "insightpilot/metrics.py": "4d0997080d98263b44f863e501ccb798bb37ee06d080e3756efe5fe89af8e02c",
+    "insightpilot/agent.py": "60b189aaa4fce8fc9549798b3517038d797a5e81e4eb095a1d9b4272207c1854"
+  },
+  "cases": [
+    "clear",
+    "ambiguous",
+    "filter",
+    "relative",
+    "edit",
+    "pair",
+    "empty",
+    "scope",
+    "injection"
+  ],
+  "date": "2026-11-04 UTC",
+  "model": "none",
+  "max_queries_per_task": 2,
+  "arms": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "sample": "scripted synthetic development set, not blind"
+}

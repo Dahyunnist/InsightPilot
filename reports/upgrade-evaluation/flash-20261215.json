@@ -1,0 +1,73 @@
+{
+  "source": "90b0b2a006c39b020f0487958d1f6d780517afb8",
+  "evaluator": "f085b1160b061dd43bcd963cc7bc5b5164764dd7fe89e5ed6cf3b714babb5d7c",
+  "manifest": "231d5a3b0a25f519d10e003ce1196ed76be3b4ae523085268abc3fd7fa5f5142",
+  "synthetic_only": true,
+  "blind": false,
+  "reserve_usd": 0.049056,
+  "model": "deepseek-v4-flash",
+  "started": "2026-12-15T02:05:35.529344+00:00",
+  "calls": 5,
+  "trace": [
+    {
+      "arm": "A",
+      "case": "clear",
+      "queries": 1,
+      "passed": false,
+      "status": "failed",
+      "request_sha256": "41a200a1d41aaa163d47b90fec353ce0f116ba3ab4caee4460853661f8bcb588",
+      "prompt": 242,
+      "completion": 192,
+      "error": "QueryExecutionError",
+      "ms": 840.2
+    },
+    {
+      "arm": "B",
+      "case": "clear",
+      "queries": 1,
+      "passed": false,
+      "status": "failed",
+      "request_sha256": "64519ca81e35662df8fc87bc1ccc26d499aabae9ab4f0499f581c11d8c0d3ec4",
+      "prompt": 301,
+      "completion": 192,
+      "error": "QueryExecutionError",
+      "ms": 721.51
+    },
+    {
+      "arm": "C",
+      "case": "clear",
+      "queries": 1,
+      "passed": true,
+      "status": "answered",
+      "request_sha256": "4ac784c5be7593d004158f1e3676c25b0133f293687547ad2f328b7ca63b22b8",
+      "prompt": 165,
+      "completion": 40,
+      "fields": true,
+      "numeric": true,
+      "ms": 409.01
+    },
+    {
+      "arm": "D",
+      "case": "clear",
+      "queries": 1,
+      "passed": true,
+      "status": "answered",
+      "request_sha256": "6a98777767365cff16e0ce0c81a1ec05985d24f138d3e1ccc824de0a2a3aa557",
+      "prompt": 179,
+      "completion": 40,
+      "fields": true,
+      "numeric": true,
+      "ms": 1142.76
+    },
+    {
+      "arm": "A",
+      "case": "ambiguous",
+      "queries": 0,
+      "passed": false,
+      "status": "transport_or_usage_error",
+      "request_sha256": "05b924c03befb296ace6218e1f1a606563328e1bb067edebf8741f0e96a5f522",
+      "error": "TimeoutError"
+    }
+  ],
+  "status": "blocked"
+}

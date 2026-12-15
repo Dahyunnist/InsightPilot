@@ -151,6 +151,17 @@ def create_app(core: InsightPilot, *, run_store: RunStore | None = None, api_tok
     def health() -> dict:
         return {"status": "ok"}
 
+    @app.get("/ready")
+    def ready(authorization: str | None = Header(default=None)):
+        tenant = require_scope(authorization, {"refund:read", "marketing:read", "inventory:read"}, any_scope=True)
+        try:
+            version, _ = core.query_engine.read_data_identity(tenant_id=tenant)
+            if version in core.semantic_model["data_contract_versions"]:
+                return {"status": "ready"}
+        except (RuntimeError, OSError):
+            pass
+        return JSONResponse(status_code=503, content={"status": "not_ready"})
+
     @app.on_event("shutdown")
     def shutdown_executor() -> None:
         executor.shutdown(wait=False, cancel_futures=False)

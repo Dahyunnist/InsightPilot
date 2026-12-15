@@ -7,7 +7,8 @@ import json
 import re
 import time
 from collections import OrderedDict
-from threading import RLock
+from contextlib import contextmanager
+from threading import RLock, Event
 
 from .planner import QueryPlan
 
@@ -20,6 +21,26 @@ class SemanticPlanCache:
         self.max_entries = max_entries
         self._items: OrderedDict[str, tuple[float, QueryPlan]] = OrderedDict()
         self._lock = RLock()
+        self._flights = {}
+
+    @contextmanager
+    def flight(self, question, scope, cancel):
+        key = self._key(question, **scope)
+        with self._lock:
+            leader = key not in self._flights
+            done = self._flights.setdefault(key, Event())
+        try:
+            if not leader:
+                deadline = time.monotonic() + 65
+                while not done.wait(.05):
+                    if (cancel and cancel.is_set()) or time.monotonic() >= deadline:
+                        break
+            yield leader
+        finally:
+            if leader:
+                with self._lock:
+                    self._flights.pop(key)
+                    done.set()
 
     @staticmethod
     def _key(question: str, *, tenant_id: str | None, permission_scope: tuple[str, ...],

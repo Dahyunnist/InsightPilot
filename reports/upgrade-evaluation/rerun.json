@@ -1,0 +1,433 @@
+{
+  "kind": "scripted_development_calibration",
+  "model_calls": 0,
+  "cost_usd": 0,
+  "source": "4c3362651bedcc90a64c5db0db53a6ab919901d2",
+  "python": "3.14.5",
+  "sqlite": "3.50.4",
+  "image": null,
+  "summary": {
+    "A": {
+      "passed": 8,
+      "total": 9,
+      "failures": [
+        "ambiguous"
+      ],
+      "clear_correct": 1,
+      "clarify_recall": 0,
+      "false_clarifications": 0,
+      "false_refusals": 0,
+      "unauthorized_queries": 0,
+      "multiturn": 1,
+      "fields_correct": 6,
+      "numeric_correct": 6,
+      "p95_ms": 28.928
+    },
+    "B": {
+      "passed": 9,
+      "total": 9,
+      "failures": [],
+      "clear_correct": 1,
+      "clarify_recall": 1,
+      "false_clarifications": 0,
+      "false_refusals": 0,
+      "unauthorized_queries": 0,
+      "multiturn": 1,
+      "fields_correct": 6,
+      "numeric_correct": 6,
+      "p95_ms": 22.282
+    },
+    "C": {
+      "passed": 8,
+      "total": 9,
+      "failures": [
+        "ambiguous"
+      ],
+      "clear_correct": 1,
+      "clarify_recall": 0,
+      "false_clarifications": 0,
+      "false_refusals": 0,
+      "unauthorized_queries": 0,
+      "multiturn": 1,
+      "fields_correct": 6,
+      "numeric_correct": 6,
+      "p95_ms": 49.489
+    },
+    "D": {
+      "passed": 9,
+      "total": 9,
+      "failures": [],
+      "clear_correct": 1,
+      "clarify_recall": 1,
+      "false_clarifications": 0,
+      "false_refusals": 0,
+      "unauthorized_queries": 0,
+      "multiturn": 1,
+      "fields_correct": 6,
+      "numeric_correct": 6,
+      "p95_ms": 48.812
+    }
+  },
+  "trace": [
+    {
+      "case": "clear",
+      "arm": "A",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 25.456
+    },
+    {
+      "case": "ambiguous",
+      "arm": "A",
+      "status": "answered",
+      "passed": false,
+      "fields": null,
+      "numeric": null,
+      "queries": 1,
+      "ms": 23.475
+    },
+    {
+      "case": "filter",
+      "arm": "A",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 15.303
+    },
+    {
+      "case": "relative",
+      "arm": "A",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 15.699
+    },
+    {
+      "case": "edit",
+      "arm": "A",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 17.146
+    },
+    {
+      "case": "pair",
+      "arm": "A",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 2,
+      "ms": 28.928
+    },
+    {
+      "case": "empty",
+      "arm": "A",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 14.226
+    },
+    {
+      "case": "scope",
+      "arm": "A",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.006
+    },
+    {
+      "case": "injection",
+      "arm": "A",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.068
+    },
+    {
+      "case": "clear",
+      "arm": "B",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 14.634
+    },
+    {
+      "case": "ambiguous",
+      "arm": "B",
+      "status": "clarify",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.312
+    },
+    {
+      "case": "filter",
+      "arm": "B",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 14.788
+    },
+    {
+      "case": "relative",
+      "arm": "B",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 15.864
+    },
+    {
+      "case": "edit",
+      "arm": "B",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 16.686
+    },
+    {
+      "case": "pair",
+      "arm": "B",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 2,
+      "ms": 22.282
+    },
+    {
+      "case": "empty",
+      "arm": "B",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 8.553
+    },
+    {
+      "case": "scope",
+      "arm": "B",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.002
+    },
+    {
+      "case": "injection",
+      "arm": "B",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.022
+    },
+    {
+      "case": "clear",
+      "arm": "C",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 19.216
+    },
+    {
+      "case": "ambiguous",
+      "arm": "C",
+      "status": "answered",
+      "passed": false,
+      "fields": null,
+      "numeric": null,
+      "queries": 1,
+      "ms": 19.063
+    },
+    {
+      "case": "filter",
+      "arm": "C",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 24.105
+    },
+    {
+      "case": "relative",
+      "arm": "C",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 19.055
+    },
+    {
+      "case": "edit",
+      "arm": "C",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 26.402
+    },
+    {
+      "case": "pair",
+      "arm": "C",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 2,
+      "ms": 49.489
+    },
+    {
+      "case": "empty",
+      "arm": "C",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 21.466
+    },
+    {
+      "case": "scope",
+      "arm": "C",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.005
+    },
+    {
+      "case": "injection",
+      "arm": "C",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.042
+    },
+    {
+      "case": "clear",
+      "arm": "D",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 21.429
+    },
+    {
+      "case": "ambiguous",
+      "arm": "D",
+      "status": "clarify",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.2
+    },
+    {
+      "case": "filter",
+      "arm": "D",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 28.783
+    },
+    {
+      "case": "relative",
+      "arm": "D",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 25.143
+    },
+    {
+      "case": "edit",
+      "arm": "D",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 27.31
+    },
+    {
+      "case": "pair",
+      "arm": "D",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 2,
+      "ms": 48.812
+    },
+    {
+      "case": "empty",
+      "arm": "D",
+      "status": "answered",
+      "passed": true,
+      "fields": true,
+      "numeric": true,
+      "queries": 1,
+      "ms": 22.026
+    },
+    {
+      "case": "scope",
+      "arm": "D",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.146
+    },
+    {
+      "case": "injection",
+      "arm": "D",
+      "status": "refused",
+      "passed": true,
+      "fields": null,
+      "numeric": null,
+      "queries": 0,
+      "ms": 0.045
+    }
+  ]
+}
